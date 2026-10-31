@@ -43,7 +43,7 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
     for step in steps:
         if step[0] == "move":
             _, start, end = step
-            destination, drop_height = kinematics.square_center_on_board(end, board_settings), None
+            destination, drop_height = kinematics.grip_spot_on_board(end, board_settings, arm_settings), None
         elif step[0] == "remove":
             _, start = step
             graveyard_x, graveyard_y, graveyard_height = settings["arm_calibration"]["graveyard_on_board"]
@@ -58,7 +58,7 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
         grip_height = arm_settings["grip_height_frac"] * height
         # Carry high enough to clear the top of a standing piece with this one hanging below the jaws.
         carry_height = max(arm_settings["travel_height_m"], height + arm_settings["hover_height_m"])
-        start_x_y = kinematics.square_center_on_board(start, board_settings)
+        start_x_y = kinematics.grip_spot_on_board(start, board_settings, arm_settings)
 
         # Near the base the arm can't lift as high; a sideways stretch is a straight line between the two heights.
         carry_from, carry_to = carry_at(start_x_y, carry_height), carry_at(destination, carry_height)

@@ -4,6 +4,7 @@
 urdf_path: control/urdf/so101_new_calib.urdf  # copy of SO-ARM100 Simulation/SO101 (commit a758567), relative to the repo root
 target_frame: gripper_frame_link
 tcp_offset_m: [-0.008, 0.0, 0.004]  # TODO check with a ruler. target_frame -> TCP (centre of a gripped piece at the jaw tips), target_frame axes:
+grip_offset_m: [0.004, 0.0]  # grip/release this far from the square centre: x toward the h-file (robot's right), y toward rank 8 (user: 3-5 mm right, 2026-10-31)
                            # +z out of the jaws, moving jaw on -x. Proposed from the URDF meshes (frame sits at the fixed jaw tip)
 fixed_jaw_tip_m: [0.003, 0.0, 0.006]  # target_frame -> tip of the fixed jaw (from the URDF mesh); probe point for tools/check_fk.py
 fk_check_square_m: 0.13    # side of the square whose corners tools/check_fk.py touches
