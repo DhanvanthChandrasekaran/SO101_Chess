@@ -26,7 +26,7 @@ from tools.collect_states import draw_position, load_calibration, mark_wrong_squ
 from tools.show_path import load_park_pose
 from tools.vision_live import draw_board_grid, look_at_board
 from tools.watch_moves import ask_which_move, describe_played_move, square_names
-from vision import camera
+from vision import camera, occupancy
 
 CALIBRATION_FOLDER = "calibration/data"
 
@@ -38,7 +38,7 @@ class Table:
         vision_settings = settings_by_file["vision"]
         if vision_settings.get("threshold") is None:
             raise SystemExit("set threshold in config/vision.yaml first (tools/vision_live.py slider)")
-        self.threshold = vision_settings["threshold"]
+        self.vision_settings = vision_settings
         self.calibration = load_calibration(CALIBRATION_FOLDER, vision_settings)
         self.camera_settings = settings_by_file["hardware"]["camera"]
         self.photos, self.photo_index, self.live_camera = None, 0, None
@@ -73,8 +73,8 @@ class Table:
             if new and self.photo_index < len(self.photos) - 1:
                 self.photo_index += 1
             photo = cv2.imread(self.photos[self.photo_index])
-        _, top_down, scores = look_at_board(photo, *self.calibration)
-        return photo, scores > self.threshold, top_down
+        _, top_down, scores, caps = look_at_board(photo, *self.calibration)
+        return photo, occupancy.occupied_squares(scores, caps, self.vision_settings), top_down
 
     def show(self, board: chess.Board) -> None:
         """Redraw the window with a fresh camera view. Raises KeyboardInterrupt if the window was closed."""
