@@ -15,7 +15,8 @@ row by row), pausing hover_check_pause_s at each. Each square's pose is blended 
 the same way the board's squares are blended from its corners. It moves in straight lines at that height; a row the
 arm can't do that high (near its base) is flown lower, in path_step_m steps, and it says so.
 Without --mock the REAL ARM MOVES. --mock is a dry run on the pretend arm (to see the move, use tools/show_path.py
-instead). Ctrl-C parks the arm and turns the motors off; a second Ctrl-C turns them off at once.
+instead). Ctrl-C, or the arm not arriving, parks the arm and turns the motors off; a second Ctrl-C turns them off
+at once.
 """
 import argparse
 import math
@@ -73,7 +74,7 @@ def corner_legs(arm_board_file: str, settings: dict) -> list[tuple[str, list[tup
 
     The gripper starts from the pose recorded at the corner and is moved straight up in steps of path_step_m,
     each search starting from the last, so the arm keeps the shape you held it in. Between corners it
-    lifts to travel_height_m, or as high as it can reach there. Raises ValueError if 2 cm up can't be reached.
+    lifts to travel_height_m, or as high as it can reach there. Raises ValueError if it can't lift at all.
     """
     arm_settings, arm_model = settings["arm"], settings["arm_calibration"]["arm_model"]
     with open(arm_board_file) as f:
@@ -82,9 +83,9 @@ def corner_legs(arm_board_file: str, settings: dict) -> list[tuple[str, list[tup
     for sample in samples:
         held = np.array([sample["joint_angles"][joint] for joint in kinematics.BODY_JOINTS])
         held_frame = arm_model.forward_kinematics(held)
-        # hover_check_height_m first, then up path_step_m at a time to travel_height_m.
-        check_height, step = arm_settings["hover_check_height_m"], arm_settings["path_step_m"]
-        heights = [check_height + i * step for i in range(int((arm_settings["travel_height_m"] - check_height) / step) + 1)]
+        # Climb from the touch path_step_m at a time up to travel_height_m, each search starting from the last.
+        step = arm_settings["path_step_m"]
+        heights = [step * i for i in range(1, int(arm_settings["travel_height_m"] / step + 1e-9) + 1)]
         joints, poses = held, []
         for height in heights:
             target = held_frame.copy()
@@ -98,14 +99,19 @@ def corner_legs(arm_board_file: str, settings: dict) -> list[tuple[str, list[tup
             if missed_by > arm_settings["ik_pos_tol_m"] or np.abs(found - joints).max() > arm_settings["max_joint_step_deg"]:
                 break
             joints = found
-            poses.append(("go_to", dict(zip(kinematics.BODY_JOINTS, map(float, found)))))
-        if not poses:
-            raise ValueError(f"can't reach {check_height * 100:.0f} cm above the {sample['spot']} corner")
-        lift = heights[len(poses) - 1]
-        print(f"{sample['spot']} corner: lifts to {lift * 100:.0f} cm between corners")
-        travel_pose = poses[-1]
+            poses.append((height, ("go_to", dict(zip(kinematics.BODY_JOINTS, map(float, found))))))
+        # Stop at hover_check_height_m, or as high as the arm got if that's lower.
+        stop_poses = [pose for height, pose in poses if height <= arm_settings["hover_check_height_m"] + 1e-9]
+        if not stop_poses:
+            raise ValueError(f"can't lift even {step * 100:.0f} cm above the {sample['spot']} corner")
+        stop_height = poses[len(stop_poses) - 1][0]
+        lift = poses[-1][0]
+        print(f"{sample['spot']} corner: stops {stop_height * 100:.0f} cm above it, lifts to {lift * 100:.0f} cm "
+              "between corners")
+        travel_pose = poses[-1][1]
         # Up from the previous corner first, so the arm never sweeps low across the board; then down in steps.
-        leg = ([previous_travel_pose] if previous_travel_pose else []) + poses[::-1]
+        going_down = [pose for height, pose in reversed(poses) if height >= stop_height - 1e-9]
+        leg = ([previous_travel_pose] if previous_travel_pose else []) + going_down
         legs.append((sample["spot"], leg))
         previous_travel_pose = travel_pose
     return legs
@@ -285,12 +291,19 @@ def main(command_line_args: list[str] | None = None) -> int:
         else:
             motion.run_waypoints(arm, waypoints, settings)
         motion.park(arm, settings)
-    except KeyboardInterrupt:
-        print("\nStopped: parking, then motors off (Ctrl-C again to turn them off now).")
+    except (KeyboardInterrupt, RuntimeError) as reason:
+        print(f"\nStopped{': ' + str(reason) if isinstance(reason, RuntimeError) else ''}. Parking, then motors off "
+              "(Ctrl-C again to turn them off now).")
         try:
             motion.park(arm, settings)
         except KeyboardInterrupt:
             pass
+        except RuntimeError as problem:
+            # Parking failed too: don't let the arm drop without warning.
+            try:
+                input(f"Couldn't park ({problem}). Hold the arm, then press Enter to turn the motors off. ")
+            except KeyboardInterrupt:
+                pass
         return 1
     finally:
         arm.turn_off_motors()

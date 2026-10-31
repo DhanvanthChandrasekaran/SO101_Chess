@@ -177,11 +177,13 @@ def wait_until_reached(arm, target: dict[str, float], arm_settings: dict) -> Non
     deadline = time.monotonic() + arm_settings["step_timeout_s"]
     while True:
         now = arm.read_joint_angles()
-        worst = max(abs(now[joint] - target[joint]) for joint in target)
+        furthest_joint = max(target, key=lambda joint: abs(now[joint] - target[joint]))
+        worst = abs(now[furthest_joint] - target[furthest_joint])
         if worst <= arm_settings["settle_tol_deg"]:
             return
         if time.monotonic() > deadline:
-            raise RuntimeError(f"the arm didn't reach its target: still {worst:.1f} deg off")
+            raise RuntimeError(f"the arm didn't reach its target: {furthest_joint} still {worst:.1f} deg off "
+                               f"(settle_tol_deg {arm_settings['settle_tol_deg']})")
         time.sleep(1.0 / arm_settings["control_hz"])
 
 
