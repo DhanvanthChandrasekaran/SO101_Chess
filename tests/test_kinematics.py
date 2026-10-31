@@ -195,6 +195,40 @@ def test_robot_point_to_board_undoes_board_point_to_robot(skewed_calibration):
     assert kinematics.board_point_to_robot((x, y), height, skewed_calibration) == pytest.approx([0.15, -0.20, -0.005])
 
 
+def test_joint_angles_over_reaches_the_spot_with_the_park_roll(tmp_path, arm_settings, board_settings):
+    """Blended from made-up "held" corner poses: the gripping point lands on the spot, with the park pose's roll."""
+    # A board 17 cm in front of the base, where the simulation reaches every square.
+    write_arm_board(tmp_path, [[0.17, 0.1325, 0.0], [0.17, -0.1325, 0.0], [0.435, -0.1325, 0.0], [0.435, 0.1325, 0.0]],
+                    [0.2, -0.18, -0.01])
+    park_pose = {"shoulder_pan": 0.0, "shoulder_lift": -30.0, "elbow_flex": 30.0, "wrist_flex": 60.0,
+                 "wrist_roll": TEST_WRIST_ROLL, "gripper": 0.0}
+    made_up_calibration = kinematics.load_arm_calibration(str(tmp_path), arm_settings, board_settings, park_pose,
+                                                          allow_rough_defaults=False)
+    settings = dict(arm_settings, wrist_roll_deg=TEST_WRIST_ROLL, reach_near_m=0.187, reach_far_m=0.434,
+                    pitch_near_deg=70.0, pitch_far_deg=30.0)
+    corner_poses = []
+    for corner in made_up_calibration["board_corners_from_robot"]:
+        point = corner + [0.0, 0.0, 0.02]
+        pose = (kinematics.joint_angles_for(point, kinematics.gripper_tilt_for(point, settings), park_pose, settings,
+                                            made_up_calibration)
+                or kinematics.joint_angles_for(point, kinematics.gripper_tilt_for(point, settings),
+                                               settings["ik_fallback_guess_deg"], settings, made_up_calibration))
+        assert pose is not None
+        corner_poses.append(pose)
+    calibration = dict(made_up_calibration, corner_joint_angles=corner_poses)
+    for square in (chess.A1, chess.E4, chess.H8, chess.D5):
+        board_x_y = kinematics.square_center_on_board(square, board_settings)
+        found = kinematics.joint_angles_over(board_x_y, 0.03, None, arm_settings, calibration)
+        assert found is not None, chess.square_name(square)
+        assert found["wrist_roll"] == pytest.approx(calibration["park_pose"]["wrist_roll"])
+        tip, _ = kinematics.gripper_position_for(found, arm_settings, calibration)
+        wanted = kinematics.board_point_to_robot(board_x_y, 0.03, calibration)
+        assert np.linalg.norm(tip - wanted) <= arm_settings["ik_pos_tol_m"]
+    with pytest.raises(ValueError):  # no corner poses recorded
+        kinematics.joint_angles_over((0.1, 0.1), 0.03, None, arm_settings,
+                                     dict(made_up_calibration, corner_joint_angles=None))
+
+
 def test_every_square_and_graveyard_reachable(arm_settings, board_settings):
     """The real setup: every square at the heights the arm uses, plus the graveyard. Lists what can't be reached.
 
@@ -230,10 +264,14 @@ def test_every_square_and_graveyard_reachable(arm_settings, board_settings):
                 height = graveyard_height + arm_settings["graveyard_release_height_m"]  # where captures are let go
             point = kinematics.board_point_to_robot(board_x_y, height, calibration)
             tilt = kinematics.gripper_tilt_for(point, arm_settings)
-            # Same starting guesses as motion.pose_at: the park pose, then the fallback pose.
-            found = (kinematics.joint_angles_for(point, tilt, calibration["park_pose"], arm_settings, calibration)
-                     or kinematics.joint_angles_for(point, tilt, arm_settings["ik_fallback_guess_deg"], arm_settings,
-                                                    calibration))
+            # The same way motion.pose_at reaches it: from the recorded corner poses if there are any, otherwise
+            # the tilt schedule from the park pose, then the fallback pose.
+            if calibration["corner_joint_angles"]:
+                found = kinematics.joint_angles_over(board_x_y, height, None, arm_settings, calibration)
+            else:
+                found = (kinematics.joint_angles_for(point, tilt, calibration["park_pose"], arm_settings, calibration)
+                         or kinematics.joint_angles_for(point, tilt, arm_settings["ik_fallback_guess_deg"],
+                                                        arm_settings, calibration))
             if found is None:
                 unreachable.append(f"{name} ({height_name})")
     assert not unreachable, f"board from {where}: can't reach {len(unreachable)}: {', '.join(unreachable)}"

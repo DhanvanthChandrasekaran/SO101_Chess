@@ -239,22 +239,27 @@ def main(command_line_args: list[str] | None = None) -> int:
     settings = {"arm": arm_settings, "board": board_settings, "arm_calibration": arm_calibration}
 
     # Everything is planned before anything moves.
-    if args.corners or args.every_other_square:
-        make_legs = corner_legs if args.corners else every_other_square_legs
-        named_legs = make_legs("calibration/data/arm_board.yaml", settings)
-        names, legs = [name for name, _ in named_legs], [leg for _, leg in named_legs]
-        waypoints = [waypoint for leg in legs for waypoint in leg]
-    elif args.hover:
-        names, legs = args.squares, hover_legs(squares, settings)
-        waypoints = [waypoint for leg in legs for waypoint in leg]
-    else:
-        start, end = squares
-        piece_heights = {start: board_settings["piece_height_m"][args.piece]}
-        steps = [("move", start, end)]
-        if args.capture:
-            piece_heights[end] = board_settings["piece_height_m"][args.captured_piece]
-            steps = [("remove", end)] + steps
-        waypoints = motion.plan_waypoints(steps, piece_heights, settings)
+    names, legs = None, None
+    try:
+        if args.corners or args.every_other_square:
+            make_legs = corner_legs if args.corners else every_other_square_legs
+            named_legs = make_legs("calibration/data/arm_board.yaml", settings)
+            names, legs = [name for name, _ in named_legs], [leg for _, leg in named_legs]
+            waypoints = [waypoint for leg in legs for waypoint in leg]
+        elif args.hover:
+            names, legs = args.squares, hover_legs(squares, settings)
+            waypoints = [waypoint for leg in legs for waypoint in leg]
+        else:
+            start, end = squares
+            piece_heights = {start: board_settings["piece_height_m"][args.piece]}
+            steps = [("move", start, end)]
+            if args.capture:
+                piece_heights[end] = board_settings["piece_height_m"][args.captured_piece]
+                steps = [("remove", end)] + steps
+            waypoints = motion.plan_waypoints(steps, piece_heights, settings)
+    except ValueError as problem:
+        print(f"Can't plan this: {problem}")
+        return 1
     print(f"Plan ({len(waypoints)} waypoints):")
     if args.every_other_square:
         print(f"  {settings['arm']['hover_check_height_m'] * 100:.0f} cm (lower where said above) above the centre of "

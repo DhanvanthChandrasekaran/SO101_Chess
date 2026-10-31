@@ -12,6 +12,8 @@ PAN_LINK = "shoulder_link"  # URDF link whose origin lies on the vertical pan ax
 BOARD_FACING_ROBOT = np.array([[0.0, 1.0, 0.0],
                                [-1.0, 0.0, 0.0],
                                [0.0, 0.0, 1.0]])
+CORNER_NAMES = ["a1", "h1", "h8", "a8"]  # order of the corners everywhere: round the board from a1
+AIM_ROUNDS = 3  # joint_angles_over: rounds of "aim, see where the tip lands, shift the aim"; each shrinks the miss a lot
 CONVERT_BACK_ROUNDS = 5  # correction rounds in robot_point_to_board; each one shrinks the error many times over
 
 
@@ -32,12 +34,17 @@ def load_arm_calibration(calibration_folder: str, arm_settings: dict, board_sett
     corners_on_board = playing_area * np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
 
     board_file = os.path.join(calibration_folder, "arm_board.yaml")
-    graveyard_from_robot = None
+    graveyard_from_robot, corner_joint_angles, graveyard_joint_angles = None, None, None
     if os.path.exists(board_file):
         with open(board_file) as f:
             arm_board = yaml.safe_load(f)
         corners_from_robot = np.array(arm_board["corners_from_robot"], dtype=np.float64)
         graveyard_from_robot = np.array(arm_board["graveyard_from_robot"], dtype=np.float64)
+        held = {sample["spot"]: sample["joint_angles"] for sample in arm_board.get("samples", [])}
+        if all(name in held for name in CORNER_NAMES):
+            corner_joint_angles = [{joint: float(held[name][joint]) for joint in BODY_JOINTS} for name in CORNER_NAMES]
+        if "graveyard" in held:
+            graveyard_joint_angles = {joint: float(held["graveyard"][joint]) for joint in BODY_JOINTS}
     else:
         board_origin = rough_defaults.get("board_origin_base_m")
         if not allow_rough_defaults or board_origin is None or None in board_origin:
@@ -53,7 +60,8 @@ def load_arm_calibration(calibration_folder: str, arm_settings: dict, board_sett
     arm_calibration = {"arm_model": arm_model, "board_corners_from_robot": corners_from_robot,
                        "playing_area_m": playing_area,
                        "board_to_robot_transform": fit_board(corners_on_board, corners_from_robot),
-                       "park_pose": park_pose}
+                       "park_pose": park_pose, "corner_joint_angles": corner_joint_angles,
+                       "graveyard_joint_angles": graveyard_joint_angles}
     if graveyard_from_robot is not None:
         graveyard = robot_point_to_board(graveyard_from_robot, arm_calibration)
     else:
@@ -120,6 +128,67 @@ def fit_board(board_points: np.ndarray, robot_points: np.ndarray) -> np.ndarray:
     return board_to_robot
 
 
+def joint_angles_over(board_x_y: tuple[float, float], height_above_board: float,
+                      starting_guess: dict[str, float] | None, arm_settings: dict,
+                      arm_calibration: dict) -> dict[str, float] | None:
+    """Joint angles (degrees) that put the gripping point this high above a board spot, using the corner poses
+    recorded by calibration/arm_board.py.
+
+    The search starts from the four held corner poses blended for this spot (then from `starting_guess`, then from
+    the recorded graveyard pose), with the wrist roll of the park pose, and only steers the position, so the arm keeps
+    the shape you held it in. Returns None if it can't get there; raises ValueError without recorded corner poses.
+    """
+    corner_poses = arm_calibration.get("corner_joint_angles")
+    if not corner_poses:
+        raise ValueError("no corner poses recorded: run calibration/arm_board.py")
+    arm_model = arm_calibration["arm_model"]
+    roll_index = BODY_JOINTS.index("wrist_roll")
+    roll = arm_calibration["park_pose"]["wrist_roll"]  # jaws turned as in the home (park) pose
+    tcp_offset = np.array(arm_settings["tcp_offset_m"])
+    wanted = board_point_to_robot(board_x_y, height_above_board, arm_calibration)
+
+    along_files = board_x_y[0] / arm_calibration["playing_area_m"]
+    along_ranks = board_x_y[1] / arm_calibration["playing_area_m"]
+    a1, h1, h8, a8 = [np.array([pose[joint] for joint in BODY_JOINTS]) for pose in corner_poses]
+    blended = ((1 - along_files) * (1 - along_ranks) * a1 + along_files * (1 - along_ranks) * h1
+               + along_files * along_ranks * h8 + (1 - along_files) * along_ranks * a8)
+    guesses = [blended]
+    for extra in (starting_guess, arm_calibration.get("graveyard_joint_angles")):
+        if extra is not None:
+            guesses.append(np.array([extra[joint] for joint in BODY_JOINTS], dtype=np.float64))
+
+    for guess in guesses:
+        joints = guess.copy()
+        for _ in range(AIM_ROUNDS):
+            joints[roll_index] = roll
+            frame = arm_model.forward_kinematics(joints)
+            # The search steers the URDF's gripper frame, not the gripping point: aim it so that the point lands.
+            target = frame.copy()
+            target[:3, 3] += wanted - (frame[:3, 3] + frame[:3, :3] @ tcp_offset)
+            # Position only: near full stretch the arm can't also hold an exact orientation, and trying makes the
+            # search jump. Starting from the blended held pose keeps the tilt close to how you held it.
+            joints = arm_model.inverse_kinematics(joints, target, position_weight=1.0, orientation_weight=0.0,
+                                                  max_iters=arm_settings["ik_max_iters"])
+        joints[roll_index] = roll
+        frame = arm_model.forward_kinematics(joints)
+        if np.linalg.norm(frame[:3, 3] + frame[:3, :3] @ tcp_offset - wanted) > arm_settings["ik_pos_tol_m"]:
+            continue
+        joint_angles = {joint: float(angle) for joint, angle in zip(BODY_JOINTS, joints)}
+        if within_limits(joint_angles, arm_settings):
+            return joint_angles
+    return None
+
+
+def within_limits(joint_angles: dict[str, float], arm_settings: dict) -> bool:
+    """True if no joint is past its joint_limits_deg (a null limit means none)."""
+    for joint, (lowest, highest) in arm_settings["joint_limits_deg"].items():
+        if joint not in joint_angles:
+            continue
+        if (lowest is not None and joint_angles[joint] < lowest) or (highest is not None and joint_angles[joint] > highest):
+            return False
+    return True
+
+
 def gripper_tilt_for(point_from_robot: np.ndarray, arm_settings: dict) -> float:
     """How far the gripper should tilt down (degrees from level) to reach this point: steeper close, flatter far."""
     schedule = [arm_settings[key] for key in ("reach_near_m", "reach_far_m", "pitch_near_deg", "pitch_far_deg")]
@@ -161,12 +230,7 @@ def joint_angles_for(point_from_robot: np.ndarray, gripper_tilt: float, starting
         return None
     if abs(reached_tilt - gripper_tilt) > arm_settings["ik_pitch_tol_deg"]:
         return None
-    for joint, (lowest, highest) in arm_settings["joint_limits_deg"].items():
-        if joint not in joint_angles:
-            continue
-        if (lowest is not None and joint_angles[joint] < lowest) or (highest is not None and joint_angles[joint] > highest):
-            return None
-    return joint_angles
+    return joint_angles if within_limits(joint_angles, arm_settings) else None
 
 
 def tool_rotation_for(point: np.ndarray, gripper_tilt: float, wrist_roll: float, tcp_offset: list[float],

@@ -95,6 +95,13 @@ def pose_at(board_point: np.ndarray, starting_guess: dict[str, float], settings:
         raise ValueError(f"board point {np.round(board_point, 3)} is below min_z_m")
     if not off_board and not on_board_area(board_point, settings):
         raise ValueError(f"board point {np.round(board_point, 3)} is outside the board area")
+    if settings["arm_calibration"].get("corner_joint_angles"):
+        # The real arm: blended from the corner poses held in calibration/arm_board.py (docs/INTERFACES.md §2.9).
+        joints = kinematics.joint_angles_over((board_point[0], board_point[1]), board_point[2], starting_guess,
+                                              arm_settings, settings["arm_calibration"])
+        if joints is None:
+            raise ValueError(f"board point {np.round(board_point, 3)} is out of the arm's reach")
+        return joints
     point_from_robot = kinematics.board_point_to_robot((board_point[0], board_point[1]), board_point[2],
                                                        settings["arm_calibration"])
     tilt = kinematics.gripper_tilt_for(point_from_robot, arm_settings)

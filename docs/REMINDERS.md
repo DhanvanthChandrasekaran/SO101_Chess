@@ -80,6 +80,9 @@ Order: 1, then 2 and 3 in either order (independent), then 4, then 5.
 - [ ] Piece heights for knight, bishop, rook and queen (`board.yaml`).
 
 ## calibration/arm_board.py and park_pose.py (milestone 4)
+- [ ] **Ranks 1-2 can't be carried over at travel height (2026-10-31).** Reaching from the blended corner poses (park roll), rank 3 and up go to 10 cm; e2/d2 only ~4 cm and e1 ~2 cm before the arm would switch to a leaning-back shape (31 deg swing, refused by planning). The board is too close to the base: move it 4-5 cm farther out and redo `arm_board.py`, or accept lower carry heights there.
+- [ ] CLAUDE.md says "Do not solve for tool pitch; read it from config": on the real arm the pitch now follows from the blended held corner poses (INTERFACES §2.9). Ask the user to update CLAUDE.md.
+- [ ] `gripper_open` 50 / `gripper_close` 0: the corner touches were recorded with the gripper closed at ~0.5, so 0 looks like the closed end. Confirm on the first pawn test.
 - [ ] **Home position (user, 2026-10-31):** a pose the arm returns to (after a move, and on request). For now it is the park pose (`calibration/park_pose.py`, `config/park_pose.yaml`); a separate ready pose isn't built.
 - [ ] Record the park pose: out of the camera's view of the board (shadow too), and safe to drop to when torque is disabled.
 - [ ] Touch the four outer corners of the playing area (the squares, not the wooden frame) and the graveyard spot. If the middle of the board is off in the hover check, more touched points (d4, e5) blended in is in OPTIONAL_IMPROVEMENTS.md.
