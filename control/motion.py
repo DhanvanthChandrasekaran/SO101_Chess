@@ -232,8 +232,10 @@ def move_joints(arm, target: dict[str, float], arm_settings: dict, stop_requeste
 
 
 def wait_until_reached(arm, target: dict[str, float], arm_settings: dict, stop_requested=None) -> None:
-    """Wait until every joint is within settle_tol_deg of the target. RuntimeError after step_timeout_s."""
+    """Wait until every joint is within settle_tol_deg of the target, still sending steps toward it at the speed limit.
+    RuntimeError after step_timeout_s."""
     deadline = time.monotonic() + arm_settings["step_timeout_s"]
+    largest_step = arm_settings["max_joint_speed_deg_s"] * arm_settings["max_speed_scale"] / arm_settings["control_hz"]
     while True:
         check_stop(stop_requested)
         now = arm.read_joint_angles()
@@ -241,6 +243,10 @@ def wait_until_reached(arm, target: dict[str, float], arm_settings: dict, stop_r
         worst = abs(now[furthest_joint] - target[furthest_joint])
         if worst <= arm_settings["settle_tol_deg"]:
             return
+        # Keep pushing: the arm only accepts a target a few degrees from where it is (max_step_per_command_deg),
+        # so if it fell behind, the last target it got may be short of this one. Just watching would leave it there.
+        arm.set_joint_targets({joint: now[joint] + float(np.clip(target[joint] - now[joint], -largest_step, largest_step))
+                               for joint in target})
         if time.monotonic() > deadline:
             raise RuntimeError(f"the arm didn't reach its target: {furthest_joint} still {worst:.1f} deg off "
                                f"(settle_tol_deg {arm_settings['settle_tol_deg']})")
