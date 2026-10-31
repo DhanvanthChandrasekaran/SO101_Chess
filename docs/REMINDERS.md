@@ -49,7 +49,7 @@ Order: 1, then 2 and 3 in either order (independent), then 4, then 5.
 
 ## control/kinematics.py (milestone 3)
 - [x] Download `so101_new_calib.urdf` (SO-ARM100 repo, `Simulation/SO101/`), set `arm.yaml: urdf_path`, and document its base-frame axes in INTERFACES.md §2.7. Done 2026-10-31: copied with its meshes into `control/urdf/`.
-- [ ] Check that lerobot 0° matches URDF zero on the real arm (FK of the teleop pose vs a tape measure). If it's off, either add per-joint offsets or recalibrate with `lerobot-calibrate`.
+- [ ] Check that lerobot 0° matches URDF zero on the real arm: run `python tools/check_fk.py` (board as ruler, prints joint zero errors). If it's off, either add per-joint offsets or recalibrate with `lerobot-calibrate`. Do this before `arm_board.py`.
 - [ ] `tcp_offset_m`: from `gripper_frame_link` to the end/middle of the open jaws. Proposed from the meshes: `[-0.008, 0.0, 0.004]` (`gripper_frame_link` sits at the fixed jaw's tip; +z points out of the jaws; the moving jaw is on the −x side; a gripped piece rests against the fixed jaw, so its centre is about one radius toward −x). Check with a ruler while holding a pawn in the jaws.
 - [ ] **Reach**: the far corners (a8/h8) may be at the limit. The user will move the board closer if needed. Run the IK test on all 64 squares first.
 - [ ] Pitch schedule values (`pitch_near_deg`, `pitch_far_deg`, `reach_near_m`, `reach_far_m`) and `wrist_roll_deg`. How: during `arm_board.py`, hold each corner in the pose you'd pick a piece with (jaws opening sideways); it prints suggested values to copy into `arm.yaml`.

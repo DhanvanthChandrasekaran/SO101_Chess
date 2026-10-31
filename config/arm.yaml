@@ -5,6 +5,7 @@ urdf_path: control/urdf/so101_new_calib.urdf  # copy of SO-ARM100 Simulation/SO1
 target_frame: gripper_frame_link
 tcp_offset_m: [-0.008, 0.0, 0.004]  # TODO check with a ruler. target_frame -> TCP (centre of a gripped piece at the jaw tips), target_frame axes:
                            # +z out of the jaws, moving jaw on -x. Proposed from the URDF meshes (frame sits at the fixed jaw tip)
+fixed_jaw_tip_m: [0.003, 0.0, 0.006]  # target_frame -> tip of the fixed jaw (from the URDF mesh); probe point for tools/check_fk.py
 ik_orientation_weight: 0.1 # TODO tune; position weight is 1.0
 ik_max_iters: 50
 ik_pos_tol_m: 0.002        # FK check after IK; worse -> unreachable
