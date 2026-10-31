@@ -11,6 +11,7 @@ ik_orientation_weight: 0.1 # TODO tune; position weight is 1.0
 ik_max_iters: 50
 ik_pos_tol_m: 0.002        # FK check after IK; worse -> unreachable
 ik_pitch_tol_deg: 3.0
+ik_fallback_guess_deg: {shoulder_pan: 0.0, shoulder_lift: -30.0, elbow_flex: 30.0, wrist_flex: 60.0, wrist_roll: 90.0}  # retry IK from here if starting from the previous pose fails
 joint_limits_deg:          # TODO: read from teleop; arm.send clamps, ik rejects. null = only the URDF limit applies
   shoulder_pan: [null, null]
   shoulder_lift: [null, null]
@@ -19,23 +20,26 @@ joint_limits_deg:          # TODO: read from teleop; arm.send clamps, ik rejects
   wrist_roll: [null, null]
 
 # Tool pose: pitch from horizontal (+ = down), linear in horizontal reach
-pitch_near_deg: null       # TODO tune on bench (near base: ~steep)
-pitch_far_deg: null        # TODO tune on bench (far edge: shallower)
-reach_near_m: null         # TODO
-reach_far_m: null          # TODO
-wrist_roll_deg: null       # TODO fixed roll so jaws open sideways
+pitch_near_deg: 70.0       # PLACEHOLDER (sim: all 64 squares reachable with the nominal board); from arm_board.py in milestone 4
+pitch_far_deg: 30.0        # PLACEHOLDER, as above
+reach_near_m: 0.187        # PLACEHOLDER: d1 with the nominal board
+reach_far_m: 0.434         # PLACEHOLDER: a8 with the nominal board
+wrist_roll_deg: 90.0       # PLACEHOLDER: at 0 the jaws open up/down, so +-90 should be sideways; check on the arm
 
 # Heights above board surface (TCP z)
 hover_height_m: 0.07       # above the piece top before descending
-travel_height_m: null      # TODO must clear a king while carrying a king (> ~0.09)
+travel_height_m: 0.10      # PLACEHOLDER: must clear a king while carrying a king (> ~0.09); check with arm_board.py --point
 grip_height_frac: 0.7      # fraction of piece height to grip at
 place_drop_m: 0.003        # release this far above contact
+graveyard_release_height_m: 0.05  # TODO let captured pieces go this high above board level (they all go to one spot; a tray is best)
+path_step_m: 0.02          # in-between poses this far apart along each straight stretch of the path
+max_joint_step_deg: 15.0   # planning fails if a joint jumps more than this between neighbouring poses (arm flipping)
 min_z_m: 0.005             # never command TCP lower than this
 workspace_margin_m: 0.02   # allowed beyond the playing area edge
 
 # Gripper (lerobot 0-100). Close past the piece; torque limit sets squeeze force.
-gripper_open: null         # TODO
-gripper_close: null        # TODO (fully closed is fine)
+gripper_open: 50.0         # PLACEHOLDER: check which end of 0-100 is open on the arm
+gripper_close: 0.0         # PLACEHOLDER (fully closed is fine)
 gripper_torque: 300        # TODO Max_Torque_Limit 0-1000 (lerobot default 500)
 gripper_wait_s: 0.4
 
@@ -45,12 +49,12 @@ calibration_max_error_m: 0.005 # TODO confirm; warn if a touched square is furth
 
 # Speed
 max_speed_scale: 0.3       # keep low until tuned
-max_joint_speed_deg_s: null  # TODO
+max_joint_speed_deg_s: 60.0  # PLACEHOLDER (x max_speed_scale 0.3 = 18 deg/s); confirm on the arm
 control_hz: 50
 settle_tol_deg: 2.0
 step_timeout_s: 5.0
 
 # Used ONLY with --mock when calibration/data/ is missing
 nominal:
-  board_origin_base_m: [null, null, 0.0]  # TODO a1 outer corner in base frame (~5 cm gap + border); board +x = base -y
-  park_pose_deg: null      # TODO {shoulder_pan: .., ..., gripper: ..} all 6 joints
+  board_origin_base_m: [0.17, 0.1325, 0.0]  # PLACEHOLDER a1 outer corner in base frame (board edge ~9 cm in front of the base, centred); board +x = base -y
+  park_pose_deg: {shoulder_pan: 0.0, shoulder_lift: 0.0, elbow_flex: -90.0, wrist_flex: -30.0, wrist_roll: 90.0, gripper: 0.0}  # PLACEHOLDER: arm upright by the base

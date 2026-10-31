@@ -147,14 +147,16 @@ def test_corrections_hit_measured_squares_exactly(made_up_calibration):
 
 
 def test_every_square_and_graveyard_reachable(arm_settings, board_settings):
-    """The real setup: every square at the heights the arm uses, plus the graveyard. Lists what can't be reached."""
-    if not os.path.exists(os.path.join(CALIBRATION_FOLDER, "arm_board.yaml")):
-        pytest.skip("calibration/data/arm_board.yaml missing: run calibration/arm_board.py")
+    """The real setup: every square at the heights the arm uses, plus the graveyard. Lists what can't be reached.
+
+    Uses calibration/data/arm_board.yaml, or the rough board position in arm.yaml (nominal) until that exists.
+    """
     schedule = ("reach_near_m", "reach_far_m", "pitch_near_deg", "pitch_far_deg", "wrist_roll_deg")
     unset = [key for key in schedule if arm_settings[key] is None]
     if unset:
         pytest.skip(f"arm.yaml still unset: {', '.join(unset)}")
-    calibration = kinematics.load_arm_calibration(CALIBRATION_FOLDER, arm_settings, allow_rough_defaults=False)
+    calibration = kinematics.load_arm_calibration(CALIBRATION_FOLDER, arm_settings, allow_rough_defaults=True)
+    where = "arm_board.yaml" if os.path.exists(os.path.join(CALIBRATION_FOLDER, "arm_board.yaml")) else "nominal"
 
     known_heights = [height for height in board_settings["piece_height_m"].values() if height is not None]
     heights = {"grip": arm_settings["grip_height_frac"] * min(known_heights),
@@ -172,6 +174,10 @@ def test_every_square_and_graveyard_reachable(arm_settings, board_settings):
         for height_name, height in heights.items():
             point = kinematics.board_point_to_robot(board_x_y, height, calibration)
             tilt = kinematics.gripper_tilt_for(point, arm_settings)
-            if kinematics.joint_angles_for(point, tilt, calibration["park_pose"], arm_settings, calibration) is None:
+            # Same starting guesses as motion.pose_at: the park pose, then the fallback pose.
+            found = (kinematics.joint_angles_for(point, tilt, calibration["park_pose"], arm_settings, calibration)
+                     or kinematics.joint_angles_for(point, tilt, arm_settings["ik_fallback_guess_deg"], arm_settings,
+                                                    calibration))
+            if found is None:
                 unreachable.append(f"{name} ({height_name})")
-    assert not unreachable, f"can't reach {len(unreachable)}: {', '.join(unreachable)}"
+    assert not unreachable, f"board from {where}: can't reach {len(unreachable)}: {', '.join(unreachable)}"

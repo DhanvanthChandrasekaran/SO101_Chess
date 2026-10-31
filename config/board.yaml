@@ -8,5 +8,5 @@ piece_height_m:           # MEASURE THESE (pawn, king measured)
   queen: null             # TODO
   king: 0.049
 graveyard_xy_m:           # list of slots; only slot 0 used for now
-  - [null, null]          # TODO pick a spot in reach, beside the board
+  - [0.31, 0.05]          # PLACEHOLDER: beside h2, off the board on the robot's right; set with arm_board.py --point in milestone 4
 

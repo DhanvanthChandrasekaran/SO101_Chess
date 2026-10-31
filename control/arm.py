@@ -39,28 +39,44 @@ class MockArm:
     """A pretend arm with the same methods as Arm. It simply remembers the last targets it was given."""
 
     def __init__(self, hardware_settings: dict, arm_settings: dict, starting_joint_angles: dict[str, float]):
-        raise NotImplementedError
+        self.joint_limits = arm_settings["joint_limits_deg"]
+        self.joint_angles = dict(starting_joint_angles)
+        self.gripper_strength = None
+        self.motors_on = True
 
     def connect(self) -> None:
         """Does nothing."""
-        raise NotImplementedError
 
     def read_joint_angles(self) -> dict[str, float]:
         """Return the last targets it was given."""
-        raise NotImplementedError
+        return dict(self.joint_angles)
 
     def set_joint_targets(self, targets: dict[str, float]) -> dict[str, float]:
         """Cut values back to the safe limits, remember them, and return them."""
-        raise NotImplementedError
+        sent = clamp_to_limits(targets, self.joint_limits)
+        self.joint_angles.update(sent)
+        return sent
 
     def set_gripper_strength(self, torque_limit: int) -> None:
         """Remember the value."""
-        raise NotImplementedError
+        self.gripper_strength = torque_limit
 
     def turn_off_motors(self) -> None:
         """Remember that the motors were turned off."""
-        raise NotImplementedError
+        self.motors_on = False
 
     def disconnect(self) -> None:
         """Does nothing."""
-        raise NotImplementedError
+
+
+def clamp_to_limits(targets: dict[str, float], joint_limits: dict) -> dict[str, float]:
+    """Cut each target back into its joint's limits (degrees; a null limit means none). The gripper stays within 0-100."""
+    clamped = {}
+    for joint, value in targets.items():
+        lowest, highest = (0.0, 100.0) if joint == "gripper" else joint_limits.get(joint, (None, None))
+        if lowest is not None:
+            value = max(value, lowest)
+        if highest is not None:
+            value = min(value, highest)
+        clamped[joint] = float(value)
+    return clamped
