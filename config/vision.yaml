@@ -1,7 +1,15 @@
 # Board warp and occupancy tuning
 px_per_square: 50         # top-down image is 8*this px square
 patch_frac: 0.4           # sampled patch side / square side
-threshold: 41.0  # middle of 32.8 (highest empty) and 49.2 (lowest piece) on the game photo set (collect_states.py check, 2026-10-31)
+threshold: 60.0  # brightness-matched; venue start photos: empty up to 46, so 60 leaves margin (pieces below it are caught by their tops), 2026-10-31
+
+# Painted piece tops as a second "occupied" cue (measured on the venue start-position photo, 2026-10-31)
+cap_detection: true       # false = difference score only (the behaviour at git tag before-cap-colours)
+cap_patch_frac: 0.8       # cap patch side / square side (bigger than patch_frac: tall pieces lean outward)
+cap_threshold: 1.5  # venue start photos: empty up to 0.06%, pieces 3.56% and up, 2026-10-31
+cap_colours:              # OpenCV HSV: hue 0-179, saturation and brightness (value) 0-255
+  orange: {hue_max: 20, saturation_min: 100, value_min: 80}           # measured: hue 6-11, saturation 126-202
+  white: {saturation_max: 90, value_min: 140, spot_size_frac: 0.5, spot_brighter_min: 40}  # a small bright spot (top-hat), so sunny light squares don't count
 
 # Lens calibration (calibration/camera_intrinsics.py)
 lens_model: fisheye       # 106 deg diagonal FOV; pinhole is the fallback

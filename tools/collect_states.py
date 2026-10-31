@@ -24,7 +24,7 @@ import yaml
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from chess_logic.move_resolver import expected_board_state, find_human_move  # noqa: E402
 from tools.vision_live import draw_board_grid, look_at_board  # noqa: E402
-from vision import board_view, camera  # noqa: E402
+from vision import board_view, camera, occupancy  # noqa: E402
 
 # A fixed opening that contains en passant (3. exd6) and both castles, then random moves.
 GAME_OPENING = "e4 Nf6 e5 d5 exd6 Nc6 dxc7 Qxc7 Nf3 b6 Bc4 Bb7 O-O O-O-O".split()
@@ -160,9 +160,9 @@ def collect(kind: str, folder: str, count: int, seed: int, calibration_folder: s
         while len(labels["photos"]) < len(targets) and plt.fignum_exists(figure.number):
             board, instruction = targets[len(labels["photos"])]
             photo = camera.take_photo(live_camera, camera_settings["flush_frames"])
-            _, top_down, scores = look_at_board(photo, *calibration)
+            _, top_down, scores, caps = look_at_board(photo, *calibration)
             should_have_piece = expected_board_state(board)
-            seen = None if threshold is None else scores > threshold
+            seen = None if threshold is None else occupancy.occupied_squares(scores, caps, vision_settings)
             picture = draw_board_grid(top_down, seen)
             if seen is not None:
                 picture = mark_wrong_squares(picture, seen != should_have_piece)
@@ -200,7 +200,7 @@ def check(folder: str, calibration_folder: str, vision_settings: dict) -> int:
     threshold = vision_settings.get("threshold")
     empty_scores, occupied_scores, seen_per_photo, mistakes = [], [], [], 0
     for entry in labels["photos"]:
-        _, _, scores = look_at_board(cv2.imread(os.path.join(folder, entry["file"])), *calibration)
+        _, _, scores, caps = look_at_board(cv2.imread(os.path.join(folder, entry["file"])), *calibration)
         should_have_piece = expected_board_state(chess.Board(entry["fen"] + " w - - 0 1"))
         empty_scores += [(scores[r, f], entry["file"], chess.square_name(chess.square(f, r)))
                          for r, f in zip(*np.nonzero(~should_have_piece))]
@@ -208,7 +208,7 @@ def check(folder: str, calibration_folder: str, vision_settings: dict) -> int:
                             for r, f in zip(*np.nonzero(should_have_piece))]
         if threshold is None:
             continue
-        seen = scores > threshold
+        seen = occupancy.occupied_squares(scores, caps, vision_settings)
         seen_per_photo.append(seen)
         wrong = [chess.square_name(chess.square(f, r)) for r, f in zip(*np.nonzero(seen != should_have_piece))]
         mistakes += len(wrong)
