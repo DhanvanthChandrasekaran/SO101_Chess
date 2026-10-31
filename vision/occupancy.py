@@ -12,9 +12,14 @@ def square_difference_scores(top_down: np.ndarray, empty_board_top_down: np.ndar
     """
     if top_down.shape != empty_board_top_down.shape:
         raise ValueError(f"Board picture is {top_down.shape} but the empty-board picture is {empty_board_top_down.shape}.")
+    # Outdoors the light changes after the empty-board photo is taken, so first scale each colour of the picture
+    # so its middle value matches the empty board's (one brightness factor per colour for the whole board).
+    empty = empty_board_top_down.astype(np.float32)
+    middle_now = np.maximum(np.median(top_down.reshape(-1, 3), axis=0), 1)
+    matched = np.clip(top_down.astype(np.float32) * (np.median(empty.reshape(-1, 3), axis=0) / middle_now), 0, 255)
     # Pieces are the same browns and tans as the squares, so instead of looking for a piece colour we look for
     # any change from the empty board: colour distance per pixel, averaged over a patch.
-    colour_change = np.linalg.norm(top_down.astype(np.float32) - empty_board_top_down.astype(np.float32), axis=2)
+    colour_change = np.linalg.norm(matched - empty, axis=2)
 
     square_px = top_down.shape[0] / 8
     half_patch_px = vision_settings["patch_frac"] * square_px / 2
@@ -37,13 +42,18 @@ def cap_pixels(top_down: np.ndarray, empty_board_top_down: np.ndarray, vision_se
     """
     if top_down.shape != empty_board_top_down.shape:
         raise ValueError(f"Board picture is {top_down.shape} but the empty-board picture is {empty_board_top_down.shape}.")
-    hue, saturation, brightness = [channel.astype(np.int32) for channel in cv2.split(cv2.cvtColor(top_down, cv2.COLOR_BGR2HSV))]
-    empty_brightness = cv2.cvtColor(empty_board_top_down, cv2.COLOR_BGR2HSV)[:, :, 2].astype(np.int32)
+    hsv = cv2.cvtColor(top_down, cv2.COLOR_BGR2HSV)
+    hue, saturation, brightness = [channel.astype(np.int32) for channel in cv2.split(hsv)]
     orange, white = vision_settings["cap_colours"]["orange"], vision_settings["cap_colours"]["white"]
     is_orange = (hue <= orange["hue_max"]) & (saturation >= orange["saturation_min"]) & (brightness >= orange["value_min"])
-    # The light squares are nearly white too, so a white pixel must also be clearly brighter than the empty board there.
+    # The light squares are nearly white too, and get brighter in sun. A white top is a small bright spot on dark
+    # wood, so a white pixel must be much brighter than its surroundings within a spot about this size ("top-hat":
+    # the brightness minus what is left after removing bright spots smaller than the disk). Whole squares are bigger.
+    spot_px = int(round(white["spot_size_frac"] * top_down.shape[0] / 8)) | 1  # odd size, so the disk has a centre
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (spot_px, spot_px))
+    brighter_than_surroundings = cv2.morphologyEx(hsv[:, :, 2], cv2.MORPH_TOPHAT, disk).astype(np.int32)
     is_white = ((saturation <= white["saturation_max"]) & (brightness >= white["value_min"])
-                & (brightness - empty_brightness >= white["brighter_than_empty_min"]))
+                & (brighter_than_surroundings >= white["spot_brighter_min"]))
     return is_orange | is_white
 
 
