@@ -29,10 +29,10 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
             destination, drop_height = kinematics.square_center_on_board(end, board_settings), None
         elif step[0] == "remove":
             _, start = step
-            destination = tuple(board_settings["graveyard_xy_m"][0])
-            drop_height = arm_settings["graveyard_release_height_m"]
-            if None in destination:
-                raise ValueError("board.yaml: graveyard_xy_m must be set")
+            graveyard_x, graveyard_y, graveyard_height = settings["arm_calibration"]["graveyard_on_board"]
+            destination = (graveyard_x, graveyard_y)
+            # Let go a little above the spot that was touched there (usually the table, lower than the board).
+            drop_height = graveyard_height + arm_settings["graveyard_release_height_m"]
         else:
             raise ValueError(f"unknown step {step}")
         if piece_heights.get(start) is None:
@@ -192,8 +192,7 @@ def park(arm, settings: dict) -> None:
     current = arm.read_joint_angles()
     # Lift straight up to travel height first, so the arm doesn't sweep through the pieces.
     tip, _ = kinematics.gripper_position_for(current, arm_settings, arm_calibration)
-    robot_to_board = np.linalg.inv(arm_calibration["board_to_robot_transform"])
-    board_x, board_y, height = (robot_to_board @ np.append(tip, 1.0))[:3]
+    board_x, board_y, height = kinematics.robot_point_to_board(tip, arm_calibration)
     if arm_settings["travel_height_m"] is not None and height < arm_settings["travel_height_m"]:
         lifted = np.array([board_x, board_y, arm_settings["travel_height_m"]])
         try:

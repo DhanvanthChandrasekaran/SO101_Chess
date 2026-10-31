@@ -20,7 +20,7 @@ joint_limits_deg:          # null = only the URDF limit (IK) and the motors' cal
   wrist_roll: [null, null]
 
 # Tool pose: pitch from horizontal (+ = down), linear in horizontal reach
-pitch_near_deg: 70.0       # PLACEHOLDER (sim: all 64 squares reachable with the nominal board); from arm_board.py in milestone 4
+pitch_near_deg: 70.0       # PLACEHOLDER (sim: all 64 squares reachable with the nominal board); keep unless pytest's reach test fails on the real board
 pitch_far_deg: 30.0        # PLACEHOLDER, as above
 reach_near_m: 0.187        # PLACEHOLDER: d1 with the nominal board
 reach_far_m: 0.434         # PLACEHOLDER: a8 with the nominal board
@@ -28,10 +28,10 @@ wrist_roll_deg: 90.0       # PLACEHOLDER: at 0 the jaws open up/down, so +-90 sh
 
 # Heights above board surface (TCP z)
 hover_height_m: 0.07       # above the piece top before descending
-travel_height_m: 0.10      # PLACEHOLDER: must clear a king while carrying a king (> ~0.09); check with arm_board.py --point
+travel_height_m: 0.10      # must clear a king while carrying a king (> ~0.09): 4.9 cm king + 3.4 cm grip + margin
 grip_height_frac: 0.7      # fraction of piece height to grip at
 place_drop_m: 0.003        # release this far above contact
-graveyard_release_height_m: 0.05  # TODO let captured pieces go this high above board level (they all go to one spot; a tray is best)
+graveyard_release_height_m: 0.05  # TODO let captured pieces go this high above the graveyard spot you touched (they all go there; a tray is best)
 path_step_m: 0.02          # in-between poses this far apart along each straight stretch of the path
 max_joint_step_deg: 15.0   # planning fails if a joint jumps more than this between neighbouring poses (arm flipping)
 min_z_m: 0.005             # never command TCP lower than this
@@ -43,9 +43,9 @@ gripper_close: 0.0         # PLACEHOLDER (fully closed is fine)
 gripper_torque: 300        # TODO gripper squeeze, torque limit 0-1000 (lerobot default 500)
 gripper_wait_s: 0.4
 
-# calibration/arm_board.py (hand-guided, torque off)
+# calibration/arm_board.py and park_pose.py (hand-guided, torque off)
 calibration_sample_s: 0.5      # average the joint readings over this long when you press Enter
-calibration_max_error_m: 0.005 # TODO confirm; warn if a touched square is further than this from the fitted board
+calibration_max_error_m: 0.005 # TODO confirm; arm_board.py warns if a board edge or diagonal is off by more than this
 
 # Speed
 max_speed_scale: 0.3       # keep low until tuned
@@ -53,7 +53,8 @@ max_joint_speed_deg_s: 60.0  # PLACEHOLDER (x max_speed_scale 0.3 = 18 deg/s); c
 control_hz: 50
 settle_tol_deg: 2.0
 step_timeout_s: 5.0
-power_up_speed_scale: 0.1  # used instead of max_speed_scale for the first move after the motors turn on (circle.py)
+power_up_speed_scale: 0.1  # used instead of max_speed_scale for the first move after the motors turn on (circle.py, pick_place.py)
+hover_check_height_m: 0.02 # pick_place.py --hover goes down to this height above each square
 
 # Motor safety (control/arm.py and control/motion.py). Loads are % of a motor's full torque, 0-100.
 motor_acceleration: 20         # TODO tune. How sharply motors speed up/slow down, 0-254 (lerobot uses 254, the harshest)
@@ -74,3 +75,4 @@ circle_test:
 nominal:
   board_origin_base_m: [0.17, 0.1325, 0.0]  # PLACEHOLDER a1 outer corner in base frame (board edge ~9 cm in front of the base, centred); board +x = base -y
   park_pose_deg: {shoulder_pan: 0.0, shoulder_lift: 0.0, elbow_flex: -90.0, wrist_flex: -30.0, wrist_roll: 90.0, gripper: 0.0}  # PLACEHOLDER: arm upright by the base
+  graveyard_on_board_m: [0.31, 0.05, 0.0]  # PLACEHOLDER board x, y and height of the spot: beside h2, on the robot's right

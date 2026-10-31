@@ -28,6 +28,7 @@ from control.arm import MockArm  # noqa: E402
 LIGHT_SQUARE, DARK_SQUARE, GRAVEYARD_COLOUR = 0xf0d9b5, 0x8b5a2b, 0xcc2222
 PIECE_COLOURS = {"moved": 0x2255cc, "captured": 0x22aa44}
 PATH_COLOUR = 0xffcc00
+PARK_POSE_FILE = "config/park_pose.yaml"
 BOARD_THICKNESS_M = 0.004  # only for the picture
 PIECE_RADIUS_M = 0.01      # the real pieces have a 2 cm base
 PICK_UP_DISTANCE_M = 0.02  # a closing gripper picks up a piece whose centre is this close to the tip
@@ -56,7 +57,7 @@ class View:
     def __init__(self, settings: dict):
         self.settings = settings
         self.arm_settings, self.board_settings = settings["arm"], settings["board"]
-        self.board_to_robot = settings["arm_calibration"]["board_to_robot_transform"]
+        self.arm_calibration = settings["arm_calibration"]
         self.gripper_close = self.arm_settings["gripper_close"]
         urdf = self.arm_settings["urdf_path"]
         model, collision_model, visual_model = pinocchio.buildModelsFromUrdf(urdf, package_dirs=[os.path.dirname(urdf)])
@@ -69,8 +70,8 @@ class View:
 
     def board_pose(self, x: float, y: float, height: float) -> np.ndarray:
         """A 4x4 pose in the robot's frame for a spot on the board, lined up with the board."""
-        pose = self.board_to_robot.copy()
-        pose[:3, 3] = (self.board_to_robot @ np.array([x, y, height, 1.0]))[:3]
+        pose = self.arm_calibration["board_to_robot_transform"].copy()
+        pose[:3, 3] = kinematics.board_point_to_robot((x, y), height, self.arm_calibration)
         return pose
 
     def draw_board(self) -> None:
@@ -81,10 +82,10 @@ class View:
             node = self.scene[f"board/{chess.square_name(square)}"]
             node.set_object(geometry.Box([size, size, BOARD_THICKNESS_M]), geometry.MeshLambertMaterial(color=colour))
             node.set_transform(self.board_pose(x, y, -BOARD_THICKNESS_M / 2))
-        graveyard_x, graveyard_y = self.board_settings["graveyard_xy_m"][0]
+        graveyard_x, graveyard_y, graveyard_height = self.arm_calibration["graveyard_on_board"]
         node = self.scene["graveyard"]
         node.set_object(geometry.Box([size, size, BOARD_THICKNESS_M]), geometry.MeshLambertMaterial(color=GRAVEYARD_COLOUR))
-        node.set_transform(self.board_pose(graveyard_x, graveyard_y, -BOARD_THICKNESS_M / 2))
+        node.set_transform(self.board_pose(graveyard_x, graveyard_y, graveyard_height - BOARD_THICKNESS_M / 2))
 
     def draw_path(self, waypoints: list[tuple]) -> None:
         tips = [kinematics.gripper_position_for(joints, self.arm_settings, self.settings["arm_calibration"])[0]
@@ -106,7 +107,7 @@ class View:
 
     def tip_on_board(self, joint_angles: dict) -> np.ndarray:
         tip, _ = kinematics.gripper_position_for(joint_angles, self.arm_settings, self.settings["arm_calibration"])
-        return (np.linalg.inv(self.board_to_robot) @ np.append(tip, 1.0))[:3]
+        return kinematics.robot_point_to_board(tip, self.arm_calibration)
 
     def gripper_changed(self, joint_angles: dict, closing: bool) -> None:
         """Closing picks up the piece right at the tip; opening lets the carried piece go (it lands on the board)."""
@@ -142,41 +143,54 @@ def spot_name(board_point: np.ndarray, settings: dict) -> str:
     file_index, rank_index = math.floor(board_point[0] / size), math.floor(board_point[1] / size)
     if 0 <= file_index <= 7 and 0 <= rank_index <= 7:
         return chess.square_name(chess.square(file_index, rank_index))
-    if math.dist(board_point[:2], settings["board"]["graveyard_xy_m"][0]) < size:
+    if math.dist(board_point[:2], settings["arm_calibration"]["graveyard_on_board"][:2]) < size:
         return "the graveyard"
     return "off the board"
 
 
 def describe_plan(waypoints: list[tuple], settings: dict) -> list[str]:
     """The waypoints in words, one line per straight stretch or gripper action, e.g. 'go down to 2.0 cm on e2'."""
-    robot_to_board = np.linalg.inv(settings["arm_calibration"]["board_to_robot_transform"])
     lines, previous = [], None
     for index, (kind, target) in enumerate(waypoints):
         if kind == "gripper":
             lines.append(f"{target} the gripper")
             continue
         tip, _ = kinematics.gripper_position_for(target, settings["arm"], settings["arm_calibration"])
-        point = (robot_to_board @ np.append(tip, 1.0))[:3]
+        point = kinematics.robot_point_to_board(tip, settings["arm_calibration"])
         next_kind = waypoints[index + 1][0] if index + 1 < len(waypoints) else None
-        # A stretch ends where the gripper acts next, or where the motion turns from sideways to up/down.
-        if next_kind == "go_to":
+        # A stretch ends where the gripper acts next, or where the motion changes between sideways, down and up.
+        if next_kind == "go_to" and previous is not None:
             next_tip, _ = kinematics.gripper_position_for(waypoints[index + 1][1], settings["arm"],
                                                           settings["arm_calibration"])
-            next_point = (robot_to_board @ np.append(next_tip, 1.0))[:3]
-            moving_up_down_now = previous is not None and abs(point[2] - previous[2]) > np.linalg.norm(point[:2] - previous[:2])
-            moving_up_down_next = abs(next_point[2] - point[2]) > np.linalg.norm(next_point[:2] - point[:2])
-            if previous is not None and moving_up_down_now == moving_up_down_next:
+            next_point = kinematics.robot_point_to_board(next_tip, settings["arm_calibration"])
+            if direction(previous, point) == direction(point, next_point):
                 previous = point
                 continue
         where, height_cm = spot_name(point, settings), point[2] * 100
         if previous is None:
             lines.append(f"go above {where}, {height_cm:.1f} cm up")
-        elif abs(point[2] - previous[2]) > np.linalg.norm(point[:2] - previous[:2]):
-            lines.append(f"go {'down' if point[2] < previous[2] else 'up'} to {height_cm:.1f} cm on {where}")
-        else:
+        elif direction(previous, point) == "sideways":
             lines.append(f"carry to above {where}, {height_cm:.1f} cm up")
+        else:
+            lines.append(f"go {direction(previous, point)} to {height_cm:.1f} cm on {where}")
         previous = point
     return lines
+
+
+def direction(from_point: np.ndarray, to_point: np.ndarray) -> str:
+    """'up', 'down' or 'sideways': whichever the move between two board points mostly is."""
+    rise = to_point[2] - from_point[2]
+    if abs(rise) <= np.linalg.norm(to_point[:2] - from_point[:2]):
+        return "sideways"
+    return "up" if rise > 0 else "down"
+
+
+def load_park_pose() -> dict | None:
+    """The park pose from config/park_pose.yaml (written by calibration/park_pose.py), or None if not recorded yet."""
+    if not os.path.exists(PARK_POSE_FILE):
+        return None
+    with open(PARK_POSE_FILE) as f:
+        return yaml.safe_load(f)
 
 
 def main(command_line_args: list[str] | None = None) -> int:
@@ -194,7 +208,9 @@ def main(command_line_args: list[str] | None = None) -> int:
         with open(f"config/{name}.yaml") as f:
             settings_by_file[name] = yaml.safe_load(f)
     arm_settings, board_settings = settings_by_file["arm"], settings_by_file["board"]
-    arm_calibration = kinematics.load_arm_calibration("calibration/data", arm_settings, allow_rough_defaults=True)
+    park_pose = load_park_pose()
+    arm_calibration = kinematics.load_arm_calibration("calibration/data", arm_settings, board_settings, park_pose,
+                                                      allow_rough_defaults=True)
     settings = {"arm": arm_settings, "board": board_settings, "arm_calibration": arm_calibration}
 
     heights = board_settings["piece_height_m"]

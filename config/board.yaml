@@ -1,4 +1,4 @@
-# Board, pieces, off-board spots (all lengths in meters, board frame: docs/INTERFACES.md §2.6)
+# Board and pieces (all lengths in meters, board frame: docs/INTERFACES.md §2.6). The graveyard spot is touched with calibration/arm_board.py
 square_size_m: 0.033125   # 26.5 cm playing area / 8
 piece_height_m:           # MEASURE THESE (pawn, king measured)
   pawn: 0.028
@@ -7,6 +7,4 @@ piece_height_m:           # MEASURE THESE (pawn, king measured)
   rook: null              # TODO
   queen: null             # TODO
   king: 0.049
-graveyard_xy_m:           # list of slots; only slot 0 used for now
-  - [0.31, 0.05]          # PLACEHOLDER: beside h2, off the board on the robot's right; set with arm_board.py --point in milestone 4
 

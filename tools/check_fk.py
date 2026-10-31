@@ -21,7 +21,7 @@ from lerobot.model.kinematics import RobotKinematics
 
 # Run as a script from the repo root, so make the project folders importable.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from calibration.arm_board import fit_board, open_limp_follower, record_held_pose  # noqa: E402
+from calibration.arm_board import open_limp_follower, record_held_pose  # noqa: E402
 from control import kinematics  # noqa: E402
 
 CORNER_COUNT = 4
@@ -42,7 +42,7 @@ def score_corners(tips: np.ndarray, side: float, error_limit: float) -> float:
               f"({(measured - real) * 1000:+.1f})")
 
     # Place the real square where it fits the touches best; what's left over is the arm model's own error.
-    square_to_robot = fit_board(real_corners, tips)
+    square_to_robot = kinematics.fit_board(real_corners, tips)
     fitted = (square_to_robot[:3, :3] @ real_corners.T).T + square_to_robot[:3, 3]
     corner_errors = np.linalg.norm(tips - fitted, axis=1)
     print("\nError at each corner after placing the square where it fits best:")

@@ -12,48 +12,56 @@ PAN_LINK = "shoulder_link"  # URDF link whose origin lies on the vertical pan ax
 BOARD_FACING_ROBOT = np.array([[0.0, 1.0, 0.0],
                                [-1.0, 0.0, 0.0],
                                [0.0, 0.0, 1.0]])
+CONVERT_BACK_ROUNDS = 5  # correction rounds in robot_point_to_board; each one shrinks the error many times over
 
 
-def load_arm_calibration(calibration_folder: str, arm_settings: dict, allow_rough_defaults: bool) -> dict:
-    """Load the arm model and where the board sits relative to the robot.
+def load_arm_calibration(calibration_folder: str, arm_settings: dict, board_settings: dict,
+                         park_pose: dict | None, allow_rough_defaults: bool) -> dict:
+    """Load the arm model, where the board's four corners are from the robot, the graveyard and the park pose.
 
-    If the calibration files are missing, rough defaults from the settings are used only when
-    `allow_rough_defaults` is True (the --mock mode); otherwise raises FileNotFoundError.
+    `park_pose` is the contents of config/park_pose.yaml, or None if it doesn't exist yet. If a calibration is
+    missing, rough defaults from the settings are used only when `allow_rough_defaults` is True (the --mock mode);
+    otherwise raises FileNotFoundError.
     """
     urdf_path = arm_settings["urdf_path"]
     if not urdf_path or not os.path.exists(urdf_path):
         raise FileNotFoundError(f"arm model (URDF) not found: {urdf_path}")
     arm_model = RobotKinematics(urdf_path, arm_settings["target_frame"], BODY_JOINTS)
     rough_defaults = arm_settings.get("nominal") or {}
+    playing_area = 8 * board_settings["square_size_m"]
+    corners_on_board = playing_area * np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]])
 
     board_file = os.path.join(calibration_folder, "arm_board.yaml")
+    graveyard_from_robot = None
     if os.path.exists(board_file):
         with open(board_file) as f:
             arm_board = yaml.safe_load(f)
-        board_to_robot_transform = np.array(arm_board["board_to_robot_transform"], dtype=np.float64)
-        square_corrections = [(tuple(entry["board_x_y"]), tuple(entry["correction_x_y"]))
-                              for entry in arm_board["square_corrections"]]
+        corners_from_robot = np.array(arm_board["corners_from_robot"], dtype=np.float64)
+        graveyard_from_robot = np.array(arm_board["graveyard_from_robot"], dtype=np.float64)
     else:
         board_origin = rough_defaults.get("board_origin_base_m")
         if not allow_rough_defaults or board_origin is None or None in board_origin:
             raise FileNotFoundError(f"{board_file} is missing: run calibration/arm_board.py")
-        board_to_robot_transform = np.eye(4)
-        board_to_robot_transform[:3, :3] = BOARD_FACING_ROBOT
-        board_to_robot_transform[:3, 3] = board_origin
-        square_corrections = []
+        corners_from_robot = (BOARD_FACING_ROBOT @ corners_on_board.T).T + np.array(board_origin)
 
-    park_file = os.path.join(calibration_folder, "park_pose.yaml")
-    if os.path.exists(park_file):
-        with open(park_file) as f:
-            park_pose = yaml.safe_load(f)
-    else:
+    if park_pose is None:
         park_pose = rough_defaults.get("park_pose_deg")
         if not allow_rough_defaults or park_pose is None:
-            raise FileNotFoundError(f"{park_file} is missing: run calibration/arm_board.py --park")
+            raise FileNotFoundError("config/park_pose.yaml is missing: run calibration/park_pose.py")
     park_pose = {joint: float(angle) for joint, angle in park_pose.items()}
 
-    return {"arm_model": arm_model, "board_to_robot_transform": board_to_robot_transform,
-            "square_corrections": square_corrections, "park_pose": park_pose}
+    arm_calibration = {"arm_model": arm_model, "board_corners_from_robot": corners_from_robot,
+                       "playing_area_m": playing_area,
+                       "board_to_robot_transform": fit_board(corners_on_board, corners_from_robot),
+                       "park_pose": park_pose}
+    if graveyard_from_robot is not None:
+        graveyard = robot_point_to_board(graveyard_from_robot, arm_calibration)
+    else:
+        graveyard = rough_defaults.get("graveyard_on_board_m")
+        if graveyard is None or None in graveyard:
+            raise FileNotFoundError(f"{board_file} is missing: run calibration/arm_board.py")
+    arm_calibration["graveyard_on_board"] = tuple(float(value) for value in graveyard)
+    return arm_calibration
 
 
 def square_center_on_board(square: int, board_settings: dict) -> tuple[float, float]:
@@ -70,25 +78,46 @@ def square_center_on_board(square: int, board_settings: dict) -> tuple[float, fl
 
 def board_point_to_robot(board_x_y: tuple[float, float], height_above_board: float,
                          arm_calibration: dict) -> np.ndarray:
-    """Convert a spot on the board (metres) plus a height into a point measured from the robot's base."""
-    correction_x, correction_y = correction_at(board_x_y, arm_calibration["square_corrections"])
-    board_point = np.array([board_x_y[0] + correction_x, board_x_y[1] + correction_y, height_above_board, 1.0])
-    return (arm_calibration["board_to_robot_transform"] @ board_point)[:3]
+    """Convert a spot on the board (metres) plus a height into a point measured from the robot's base.
+
+    The spot is blended from the four touched corners, as if each edge were divided evenly.
+    """
+    a1, h1, h8, a8 = arm_calibration["board_corners_from_robot"]
+    # How far along the files (0 at a1, 1 at h1) and along the ranks (0 at a1, 1 at a8). Outside 0..1 the
+    # same blend carries on past the board's edge, e.g. to the graveyard.
+    along_files = board_x_y[0] / arm_calibration["playing_area_m"]
+    along_ranks = board_x_y[1] / arm_calibration["playing_area_m"]
+    on_surface = ((1 - along_files) * (1 - along_ranks) * a1 + along_files * (1 - along_ranks) * h1
+                  + along_files * along_ranks * h8 + (1 - along_files) * along_ranks * a8)
+    board_up = arm_calibration["board_to_robot_transform"][:3, 2]
+    return on_surface + height_above_board * board_up
 
 
-def correction_at(board_x_y: tuple[float, float], square_corrections: list) -> tuple[float, float]:
-    """Blend the measured corrections, trusting nearby ones more (weight 1 / distance squared). (0, 0) if none."""
-    if not square_corrections:
-        return (0.0, 0.0)
-    weights, corrections = [], []
-    for measured_x_y, correction in square_corrections:
-        distance_squared = (board_x_y[0] - measured_x_y[0]) ** 2 + (board_x_y[1] - measured_x_y[1]) ** 2
-        if distance_squared < 1e-12:  # exactly on a measured square: use its own correction
-            return tuple(correction)
-        weights.append(1.0 / distance_squared)
-        corrections.append(correction)
-    blended = np.average(np.array(corrections), axis=0, weights=weights)
-    return (float(blended[0]), float(blended[1]))
+def robot_point_to_board(point_from_robot: np.ndarray, arm_calibration: dict) -> np.ndarray:
+    """The reverse of board_point_to_robot: a point from the robot's base as (x, y, height above the board)."""
+    board_to_robot = arm_calibration["board_to_robot_transform"]
+    rotation = board_to_robot[:3, :3]
+    # The best-fit board placement gives a close first guess; the leftover is the board not being perfectly
+    # square, which a few rounds of "see where the guess lands and shift it by the miss" remove.
+    guess = rotation.T @ (np.asarray(point_from_robot) - board_to_robot[:3, 3])
+    for _ in range(CONVERT_BACK_ROUNDS):
+        landed = board_point_to_robot((guess[0], guess[1]), guess[2], arm_calibration)
+        guess = guess + rotation.T @ (np.asarray(point_from_robot) - landed)
+    return guess
+
+
+def fit_board(board_points: np.ndarray, robot_points: np.ndarray) -> np.ndarray:
+    """The rotation plus shift (no stretching) that best moves the board points onto the measured robot points."""
+    board_middle, robot_middle = board_points.mean(axis=0), robot_points.mean(axis=0)
+    spread = (board_points - board_middle).T @ (robot_points - robot_middle)
+    left, _, right = np.linalg.svd(spread)
+    # Flip the last axis if needed so the result is a true rotation, not a mirror image.
+    mirror_fix = np.diag([1.0, 1.0, np.sign(np.linalg.det(right.T @ left.T))])
+    rotation = right.T @ mirror_fix @ left.T
+    board_to_robot = np.eye(4)
+    board_to_robot[:3, :3] = rotation
+    board_to_robot[:3, 3] = robot_middle - rotation @ board_middle
+    return board_to_robot
 
 
 def gripper_tilt_for(point_from_robot: np.ndarray, arm_settings: dict) -> float:

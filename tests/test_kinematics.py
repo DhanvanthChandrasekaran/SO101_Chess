@@ -10,6 +10,7 @@ pytest.importorskip("placo")
 from control import kinematics  # noqa: E402
 
 CALIBRATION_FOLDER = "calibration/data"
+PARK_POSE_FILE = "config/park_pose.yaml"
 TEST_WRIST_ROLL = 90.0  # used where arm.yaml's wrist_roll_deg may still be unset
 
 
@@ -25,20 +26,22 @@ def board_settings():
         return yaml.safe_load(f)
 
 
+def write_arm_board(folder, corners, graveyard):
+    """An arm_board.yaml as calibration/arm_board.py writes it (no samples needed to load it)."""
+    with open(folder / "arm_board.yaml", "w") as f:
+        yaml.safe_dump({"corners_from_robot": [list(corner) for corner in corners],
+                        "graveyard_from_robot": list(graveyard), "playing_area_m": 0.265, "samples": []}, f)
+
+
 @pytest.fixture
-def made_up_calibration(tmp_path, arm_settings):
+def made_up_calibration(tmp_path, arm_settings, board_settings):
     """A calibration folder with the board 8 cm in front of the base, centred, and a simple park pose."""
-    board_to_robot = np.eye(4)
-    board_to_robot[:3, :3] = kinematics.BOARD_FACING_ROBOT
-    board_to_robot[:3, 3] = [0.08, 0.1325, 0.0]
-    with open(tmp_path / "arm_board.yaml", "w") as f:
-        yaml.safe_dump({"board_to_robot_transform": board_to_robot.tolist(), "touch_height_m": 0.02,
-                        "samples": [], "square_corrections": []}, f)
+    write_arm_board(tmp_path, [[0.08, 0.1325, 0.0], [0.08, -0.1325, 0.0], [0.345, -0.1325, 0.0], [0.345, 0.1325, 0.0]],
+                    [0.13, -0.18, -0.01])
     park_pose = {"shoulder_pan": 0.0, "shoulder_lift": -30.0, "elbow_flex": 30.0, "wrist_flex": 60.0,
                  "wrist_roll": TEST_WRIST_ROLL, "gripper": 0.0}
-    with open(tmp_path / "park_pose.yaml", "w") as f:
-        yaml.safe_dump(park_pose, f)
-    return kinematics.load_arm_calibration(str(tmp_path), arm_settings, allow_rough_defaults=False)
+    return kinematics.load_arm_calibration(str(tmp_path), arm_settings, board_settings, park_pose,
+                                           allow_rough_defaults=False)
 
 
 def test_square_centres(board_settings):
@@ -112,20 +115,30 @@ def test_missing_joint_raises_key_error(arm_settings, made_up_calibration):
         kinematics.gripper_position_for({"shoulder_pan": 0.0}, arm_settings, made_up_calibration)
 
 
-def test_missing_calibration(tmp_path, arm_settings):
+def test_missing_calibration(tmp_path, arm_settings, board_settings):
+    park_pose = {"shoulder_pan": 0.0}
+    with pytest.raises(FileNotFoundError):  # no arm_board.yaml
+        kinematics.load_arm_calibration(str(tmp_path), arm_settings, board_settings, park_pose,
+                                        allow_rough_defaults=False)
+    no_defaults = dict(arm_settings, nominal={"board_origin_base_m": [None, None, 0.0], "park_pose_deg": None,
+                                              "graveyard_on_board_m": [0.31, 0.05, 0.0]})
     with pytest.raises(FileNotFoundError):
-        kinematics.load_arm_calibration(str(tmp_path), arm_settings, allow_rough_defaults=False)
-    no_defaults = dict(arm_settings, nominal={"board_origin_base_m": [None, None, 0.0], "park_pose_deg": None})
-    with pytest.raises(FileNotFoundError):
-        kinematics.load_arm_calibration(str(tmp_path), no_defaults, allow_rough_defaults=True)
+        kinematics.load_arm_calibration(str(tmp_path), no_defaults, board_settings, park_pose,
+                                        allow_rough_defaults=True)
+    write_arm_board(tmp_path, [[0.08, 0.1325, 0.0], [0.08, -0.1325, 0.0], [0.345, -0.1325, 0.0], [0.345, 0.1325, 0.0]],
+                    [0.13, -0.18, 0.0])
+    with pytest.raises(FileNotFoundError):  # no park pose
+        kinematics.load_arm_calibration(str(tmp_path), arm_settings, board_settings, None, allow_rough_defaults=False)
 
 
-def test_rough_defaults_face_the_robot(tmp_path, arm_settings):
+def test_rough_defaults_face_the_robot(tmp_path, arm_settings, board_settings):
     """With --mock defaults, a1 is front-left of the robot and h1 front-right (docs/INTERFACES.md §2.7)."""
     park_pose = {"shoulder_pan": 0.0, "shoulder_lift": 0.0, "elbow_flex": 0.0, "wrist_flex": 0.0,
                  "wrist_roll": 0.0, "gripper": 0.0}
-    defaults = dict(arm_settings, nominal={"board_origin_base_m": [0.08, 0.1325, 0.0], "park_pose_deg": park_pose})
-    calibration = kinematics.load_arm_calibration(str(tmp_path), defaults, allow_rough_defaults=True)
+    defaults = dict(arm_settings, nominal={"board_origin_base_m": [0.08, 0.1325, 0.0], "park_pose_deg": park_pose,
+                                           "graveyard_on_board_m": [0.31, 0.05, 0.0]})
+    calibration = kinematics.load_arm_calibration(str(tmp_path), defaults, board_settings, None,
+                                                  allow_rough_defaults=True)
     a1_corner = kinematics.board_point_to_robot((0.0, 0.0), 0.0, calibration)
     h1_corner = kinematics.board_point_to_robot((0.265, 0.0), 0.0, calibration)
     a8_corner = kinematics.board_point_to_robot((0.0, 0.265), 0.0, calibration)
@@ -133,29 +146,71 @@ def test_rough_defaults_face_the_robot(tmp_path, arm_settings):
     assert h1_corner == pytest.approx([0.08, -0.1325, 0.0])
     assert a8_corner == pytest.approx([0.345, 0.1325, 0.0])
     assert calibration["park_pose"] == park_pose
+    assert calibration["graveyard_on_board"] == pytest.approx((0.31, 0.05, 0.0))
 
 
-def test_corrections_hit_measured_squares_exactly(made_up_calibration):
-    calibration = dict(made_up_calibration, square_corrections=[((0.0165625, 0.0165625), (0.003, -0.002)),
-                                                                 ((0.2484375, 0.2484375), (-0.001, 0.0))])
-    without = kinematics.board_point_to_robot((0.0195625, 0.0145625), 0.0, made_up_calibration)
-    with_correction = kinematics.board_point_to_robot((0.0165625, 0.0165625), 0.0, calibration)
-    assert with_correction == pytest.approx(without)
-    # Far from both, the correction is a blend: between the two measured values.
-    middle_shift = kinematics.correction_at((0.1325, 0.1325), calibration["square_corrections"])
-    assert -0.001 <= middle_shift[0] <= 0.003
+@pytest.fixture
+def skewed_calibration(tmp_path, arm_settings, board_settings):
+    """A board touched a little out of square and tilted: h8 is 6 mm off to the side and 4 mm higher."""
+    corners = [[0.10, 0.13, 0.010], [0.11, -0.135, 0.012], [0.372, -0.141, 0.016], [0.36, 0.125, 0.008]]
+    write_arm_board(tmp_path, corners, [0.15, -0.20, -0.005])
+    return kinematics.load_arm_calibration(str(tmp_path), arm_settings, board_settings, {"shoulder_pan": 0.0},
+                                           allow_rough_defaults=False)
+
+
+def test_touched_corners_are_hit_exactly(skewed_calibration):
+    for corner, board_x_y in zip(skewed_calibration["board_corners_from_robot"],
+                                 [(0.0, 0.0), (0.265, 0.0), (0.265, 0.265), (0.0, 0.265)]):
+        assert kinematics.board_point_to_robot(board_x_y, 0.0, skewed_calibration) == pytest.approx(corner)
+
+
+def test_square_centres_divide_the_edges_evenly(skewed_calibration, board_settings):
+    a1, h1, h8, a8 = skewed_calibration["board_corners_from_robot"]
+    # e1's centre lies on the line between the a1-a8 edge and the h1-h8 edge, 4.5/8 of the way along the files,
+    # and 0.5/8 of the way up the ranks.
+    near_edge = a1 + 4.5 / 8 * (h1 - a1)
+    far_edge = a8 + 4.5 / 8 * (h8 - a8)
+    expected_e1 = near_edge + 0.5 / 8 * (far_edge - near_edge)
+    e1 = kinematics.board_point_to_robot(kinematics.square_center_on_board(chess.E1, board_settings), 0.0,
+                                         skewed_calibration)
+    assert e1 == pytest.approx(expected_e1)
+    # The very middle of the board is the average of the four corners.
+    assert kinematics.board_point_to_robot((0.1325, 0.1325), 0.0, skewed_calibration) == pytest.approx(
+        (a1 + h1 + h8 + a8) / 4)
+
+
+def test_height_is_measured_upward_from_the_board(skewed_calibration):
+    on_board = kinematics.board_point_to_robot((0.1, 0.1), 0.0, skewed_calibration)
+    above = kinematics.board_point_to_robot((0.1, 0.1), 0.05, skewed_calibration)
+    assert np.linalg.norm(above - on_board) == pytest.approx(0.05)
+    assert (above - on_board)[2] > 0.049  # the board is nearly level, so "up from the board" is nearly straight up
+
+
+def test_robot_point_to_board_undoes_board_point_to_robot(skewed_calibration):
+    for board_point in [(0.0165, 0.0165, 0.02), (0.2, 0.05, 0.1), (0.3, -0.04, -0.01)]:
+        point = kinematics.board_point_to_robot(board_point[:2], board_point[2], skewed_calibration)
+        assert kinematics.robot_point_to_board(point, skewed_calibration) == pytest.approx(board_point, abs=1e-6)
+    # The touched graveyard spot comes back as itself.
+    x, y, height = skewed_calibration["graveyard_on_board"]
+    assert kinematics.board_point_to_robot((x, y), height, skewed_calibration) == pytest.approx([0.15, -0.20, -0.005])
 
 
 def test_every_square_and_graveyard_reachable(arm_settings, board_settings):
     """The real setup: every square at the heights the arm uses, plus the graveyard. Lists what can't be reached.
 
-    Uses calibration/data/arm_board.yaml, or the rough board position in arm.yaml (nominal) until that exists.
+    Uses calibration/data/arm_board.yaml and config/park_pose.yaml, or the rough ones in arm.yaml (nominal) until
+    they exist.
     """
     schedule = ("reach_near_m", "reach_far_m", "pitch_near_deg", "pitch_far_deg", "wrist_roll_deg")
     unset = [key for key in schedule if arm_settings[key] is None]
     if unset:
         pytest.skip(f"arm.yaml still unset: {', '.join(unset)}")
-    calibration = kinematics.load_arm_calibration(CALIBRATION_FOLDER, arm_settings, allow_rough_defaults=True)
+    park_pose = None
+    if os.path.exists(PARK_POSE_FILE):
+        with open(PARK_POSE_FILE) as f:
+            park_pose = yaml.safe_load(f)
+    calibration = kinematics.load_arm_calibration(CALIBRATION_FOLDER, arm_settings, board_settings, park_pose,
+                                                  allow_rough_defaults=True)
     where = "arm_board.yaml" if os.path.exists(os.path.join(CALIBRATION_FOLDER, "arm_board.yaml")) else "nominal"
 
     known_heights = [height for height in board_settings["piece_height_m"].values() if height is not None]
@@ -165,13 +220,14 @@ def test_every_square_and_graveyard_reachable(arm_settings, board_settings):
         heights["travel"] = arm_settings["travel_height_m"]
     spots = {chess.square_name(square): kinematics.square_center_on_board(square, board_settings)
              for square in chess.SQUARES}
-    graveyard = board_settings["graveyard_xy_m"][0]
-    if None not in graveyard:
-        spots["graveyard"] = tuple(graveyard)
+    graveyard_x, graveyard_y, graveyard_height = calibration["graveyard_on_board"]
+    spots["graveyard"] = (graveyard_x, graveyard_y)
 
     unreachable = []
     for name, board_x_y in spots.items():
         for height_name, height in heights.items():
+            if name == "graveyard" and height_name == "grip":
+                height = graveyard_height + arm_settings["graveyard_release_height_m"]  # where captures are let go
             point = kinematics.board_point_to_robot(board_x_y, height, calibration)
             tilt = kinematics.gripper_tilt_for(point, arm_settings)
             # Same starting guesses as motion.pose_at: the park pose, then the fallback pose.
