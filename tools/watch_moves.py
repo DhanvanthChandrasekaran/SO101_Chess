@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from chess_logic.move_resolver import expected_board_state, find_human_move  # noqa: E402
 from tools.collect_states import draw_position, load_calibration, mark_wrong_squares  # noqa: E402
 from tools.vision_live import draw_board_grid, look_at_board  # noqa: E402
-from vision import camera  # noqa: E402
+from vision import camera, occupancy  # noqa: E402
 
 
 def square_names(grid) -> str:
@@ -94,8 +94,8 @@ def main(command_line_args: list[str] | None = None) -> int:
     try:
         while plt.fignum_exists(figure.number) and not board.is_game_over():
             photo = camera.take_photo(live_camera, camera_settings["flush_frames"])
-            _, top_down, scores = look_at_board(photo, *calibration)
-            seen = scores > vision_settings["threshold"]
+            _, top_down, scores, caps = look_at_board(photo, *calibration)
+            seen = occupancy.occupied_squares(scores, caps, vision_settings)
 
             if keys["space"]:
                 keys["space"] = False

@@ -20,7 +20,8 @@ look at the board (after every move, human or robot)
   main -> camera.undistort(photo, lens_calibration)                  -> straight photo (H,W,3) uint8 BGR
   main -> board_view.top_down_view(straight_photo, board_calibration) -> top_down      (N,N,3) uint8 BGR
   main -> occupancy.square_difference_scores(top_down, empty_board_top_down, vision_settings) -> scores (8,8) float32
-  main -> occupancy.occupied_squares(scores, vision_settings)        -> occupied       (8,8) bool
+  main -> occupancy.cap_scores(top_down, empty_board_top_down, vision_settings) -> cap scores (8,8) float32 (None if cap_detection is off)
+  main -> occupancy.occupied_squares(scores, cap_scores, vision_settings) -> occupied     (8,8) bool
 
 human turn (after spacebar)
   main -> move_resolver.find_human_move(board, before, after)        -> list[chess.Move]  (0, 1 or many; many -> ambiguity prompt)
@@ -140,10 +141,12 @@ Example: with `pixels_per_square = 50`, `top_down_view(straight_photo, board_cal
 | | |
 |---|---|
 | `square_difference_scores(top_down: np.ndarray, empty_board_top_down: np.ndarray, vision_settings: dict) -> np.ndarray` | Compares a centered patch (`patch_frac` of the square side) of each square in `top_down` against the same patch of the empty-board reference (same shape). Returns `(8,8) float32`, ≥ 0, layout §2.3. **Raises `ValueError`** on shape mismatch. |
-| `occupied_squares(difference_scores: np.ndarray, vision_settings: dict) -> np.ndarray` | Returns `difference_scores > vision_settings["threshold"]` as `(8,8) bool`. **Raises `ValueError`** while `threshold` is still null in config. |
+| `cap_pixels(top_down: np.ndarray, empty_board_top_down: np.ndarray, vision_settings: dict) -> np.ndarray` | `(N,N) bool`, True where a pixel looks like a painted piece top: orange (`cap_colours.orange`: OpenCV hue ≤ `hue_max`, saturation ≥ `saturation_min`, brightness ≥ `value_min`) or white (`cap_colours.white`: saturation ≤ `saturation_max`, brightness ≥ `value_min` **and** at least `brighter_than_empty_min` brighter than the same pixel of the empty board, so cream light squares don't count). **Raises `ValueError`** on shape mismatch. |
+| `cap_scores(top_down: np.ndarray, empty_board_top_down: np.ndarray, vision_settings: dict) -> np.ndarray` | Percent (0–100) of each square's centred patch (`cap_patch_frac` of the side, bigger than `patch_frac` because tall pieces lean outward) that is `cap_pixels`. `(8,8) float32`, layout §2.3. **Raises `ValueError`** on shape mismatch. |
+| `occupied_squares(difference_scores: np.ndarray, cap_scores: np.ndarray \| None, vision_settings: dict) -> np.ndarray` | `(8,8) bool`: True where `difference_scores > threshold`, **or** (when `cap_scores` is given) `cap_scores >= cap_threshold`. Pass `None` (what callers do when `cap_detection` is false) for the old difference-only behaviour. **Raises `ValueError`** while `threshold` (or, with cap scores, `cap_threshold`) is null in config. |
 
 Example: for the start position, `occupied_squares(...)` has rows 0, 1, 6 and 7 all True.
-The method compares against an empty-board reference image, so it doesn't rely on piece colour. The scoring internals are an implementation detail.
+The difference score compares against an empty-board reference image, so it doesn't rely on piece colour. Approved 2026-10-31: the painted tops (white on the dark-wood side, orange on the light-wood side) are a second "something is here" cue (`cap_detection: true` in `config/vision.yaml`; false = difference only). Vision still returns only occupied/empty, never which side; piece colours come from python-chess. On the start-position photo at the venue: difference alone 30/32, caps alone 30/32 (different misses), both 32/32 with no empty square marked. Git tag `before-cap-colours` is the state before this. The scoring internals are an implementation detail.
 
 ### chess_logic/engine.py
 | | |
