@@ -143,9 +143,10 @@ def joint_angles_over(board_x_y: tuple[float, float], height_above_board: float,
     """Joint angles (degrees) that put the gripping point this high above a board spot, using the corner poses
     recorded by calibration/arm_board.py.
 
-    The search starts from the four held corner poses blended for this spot (then from `starting_guess`, then from
-    the recorded graveyard pose), with the wrist roll of the park pose, and only steers the position, so the arm keeps
-    the shape you held it in. Returns None if it can't get there; raises ValueError without recorded corner poses.
+    The search starts from `starting_guess` (the arm's previous shape; then from the four held corner poses blended
+    for this spot, then from the recorded graveyard pose), with the wrist roll of the park pose, and only steers the
+    position, so the arm keeps the shape you held it in. Returns None if it can't get there; raises ValueError
+    without recorded corner poses.
     """
     corner_poses = arm_calibration.get("corner_joint_angles")
     if not corner_poses:
@@ -161,10 +162,15 @@ def joint_angles_over(board_x_y: tuple[float, float], height_above_board: float,
     a1, h1, h8, a8 = [np.array([pose[joint] for joint in BODY_JOINTS]) for pose in corner_poses]
     blended = ((1 - along_files) * (1 - along_ranks) * a1 + along_files * (1 - along_ranks) * h1
                + along_files * along_ranks * h8 + (1 - along_files) * along_ranks * a8)
-    guesses = [blended]
-    for extra in (starting_guess, arm_calibration.get("graveyard_joint_angles")):
-        if extra is not None:
-            guesses.append(np.array([extra[joint] for joint in BODY_JOINTS], dtype=np.float64))
+    # Position only leaves many arm shapes that reach the point. Starting from the previous shape first keeps
+    # neighbouring points on neighbouring shapes; starting from the blend each time made the arm lurch near the base.
+    guesses = []
+    if starting_guess is not None:
+        guesses.append(np.array([starting_guess[joint] for joint in BODY_JOINTS], dtype=np.float64))
+    guesses.append(blended)
+    if arm_calibration.get("graveyard_joint_angles") is not None:
+        guesses.append(np.array([arm_calibration["graveyard_joint_angles"][joint] for joint in BODY_JOINTS],
+                                dtype=np.float64))
 
     for guess in guesses:
         joints = guess.copy()

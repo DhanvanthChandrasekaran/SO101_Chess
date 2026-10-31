@@ -128,7 +128,8 @@ def make_arm_board(samples: list[dict], arm_settings: dict, board_settings: dict
 def make_square_poses(arm_settings: dict, board_settings: dict, arm_calibration: dict) -> dict:
     """Joint angles at every height a move uses over each square and the graveyard, and how high each spot reaches.
 
-    Uses kinematics.joint_angles_over (the held corner poses, blended). Saves only the heights each spot reaches,
+    Uses kinematics.joint_angles_over in one climb per spot, each height starting from the one below, so a spot's
+    poses form one smooth lift. Saves only the heights each spot reaches,
     and prints the spots that are carried lower or can't reach some grip or release heights.
     """
     piece_heights = {name: height for name, height in board_settings["piece_height_m"].items() if height is not None}
@@ -148,7 +149,9 @@ def make_square_poses(arm_settings: dict, board_settings: dict, arm_calibration:
         else:
             low_heights = sorted(set(list(grip_heights.values())
                                      + [grip + arm_settings["place_drop_m"] for grip in grip_heights.values()]))
-        ceiling = climb(board_x_y, min(low_heights), max(carry_heights.values()), arm_settings, arm_calibration)
+        wanted_heights = set(low_heights) | set(carry_heights.values())
+        ceiling, poses_by_height = climb(board_x_y, min(low_heights), max(carry_heights.values()), arm_settings,
+                                         arm_calibration, wanted_heights)
         ceiling = 0.0 if ceiling is None else ceiling
         if ceiling < max(carry_heights.values()) - 1e-9:
             capped.append(f"{name} {ceiling * 100:.1f} cm")
@@ -160,7 +163,9 @@ def make_square_poses(arm_settings: dict, board_settings: dict, arm_calibration:
                              + [round(min(carry, ceiling), 6) for carry in carry_heights.values() if ceiling > 0]))
         poses = []
         for height in heights:
-            joints = kinematics.joint_angles_over(board_x_y, height, None, arm_settings, arm_calibration)
+            joints = poses_by_height.get(height)
+            if joints is None:  # a carry capped at the ceiling: the climb stopped there
+                joints = poses_by_height.get(round(ceiling, 6))
             if joints is not None:
                 poses.append({"height_m": float(height), "joint_angles": joints})
         saved[name] = {"board_x_y": [float(value) for value in board_x_y], "ceiling_m": float(ceiling), "poses": poses}
@@ -175,12 +180,15 @@ def make_square_poses(arm_settings: dict, board_settings: dict, arm_calibration:
 
 
 def climb(board_x_y: tuple[float, float], lowest: float, highest: float, arm_settings: dict,
-          arm_calibration: dict) -> float | None:
-    """The highest height up to `highest` reached by going up from `lowest` in path_step_m steps, without a joint
-    changing more than max_joint_step_deg between steps (that would be the arm switching shape). None if `lowest`
-    itself can't be reached."""
-    heights = list(np.arange(lowest, highest, arm_settings["path_step_m"])) + [highest]
-    reached, previous = None, None
+          arm_calibration: dict, wanted_heights: set = frozenset()) -> tuple[float | None, dict]:
+    """Go up from `lowest` to `highest` in path_step_m steps (also stopping at `wanted_heights`), each step starting
+    from the pose below, until a joint would change more than max_joint_step_deg (the arm switching shape).
+    Returns the highest height reached (None if `lowest` itself can't be reached) and {height rounded to 1 um:
+    joint angles} for every height passed."""
+    in_range = [height for height in wanted_heights if lowest <= height <= highest]
+    heights = sorted(set(round(float(height), 6) for height in
+                         list(np.arange(lowest, highest, arm_settings["path_step_m"])) + [highest] + in_range))
+    reached, previous, poses_by_height = None, None, {}
     for height in heights:
         joints = kinematics.joint_angles_over(board_x_y, float(height), previous, arm_settings, arm_calibration)
         if joints is None:
@@ -189,7 +197,8 @@ def climb(board_x_y: tuple[float, float], lowest: float, highest: float, arm_set
                 arm_settings["max_joint_step_deg"]:
             break
         reached, previous = float(height), joints
-    return reached
+        poses_by_height[height] = joints
+    return reached, poses_by_height
 
 
 def write_square_poses(output_folder: str, arm_settings: dict, board_settings: dict) -> None:

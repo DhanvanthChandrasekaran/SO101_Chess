@@ -100,7 +100,9 @@ def go_along(path: dict, board_x_y: tuple[float, float], height: float, settings
         pieces = max(1, math.ceil(length / arm_settings["path_step_m"]))
         points = [path["position"] + (target - path["position"]) * (i / pieces) for i in range(1, pieces + 1)]
     for point in points:
-        joints = pose_at(point, path["last_joints"], settings, off_board)
+        # Only the first pose after parking comes from square_poses.yaml; every later one is solved from the pose
+        # before it, so the whole move is one smooth arm motion (two saved poses can be different arm shapes).
+        joints = pose_at(point, path["last_joints"], settings, off_board, use_saved=path["joints"] is None)
         if path["joints"] is not None:
             # Neighbouring poses are close together, so a big jump means the arm flipped to another way of reaching.
             biggest_jump = max(abs(joints[joint] - path["joints"][joint]) for joint in joints)
@@ -112,18 +114,21 @@ def go_along(path: dict, board_x_y: tuple[float, float], height: float, settings
         path["position"] = point
 
 
-def pose_at(board_point: np.ndarray, starting_guess: dict[str, float], settings: dict, off_board: bool) -> dict[str, float]:
-    """Joint angles for the gripper tip at (x, y, height) on the board. Raises ValueError if not allowed or not reachable."""
+def pose_at(board_point: np.ndarray, starting_guess: dict[str, float], settings: dict, off_board: bool,
+            use_saved: bool = False) -> dict[str, float]:
+    """Joint angles for the gripper tip at (x, y, height) on the board, found starting from `starting_guess`
+    (or taken from square_poses.yaml if `use_saved` and the spot is saved). Raises ValueError if not allowed or
+    not reachable."""
     arm_settings = settings["arm"]
     if board_point[2] < arm_settings["min_z_m"]:
         raise ValueError(f"board point {np.round(board_point, 3)} is below min_z_m")
     if not off_board and not on_board_area(board_point, settings):
         raise ValueError(f"board point {np.round(board_point, 3)} is outside the board area")
     if settings["arm_calibration"].get("corner_joint_angles"):
-        # The real arm: over a square centre or the graveyard, the pose saved in square_poses.yaml; elsewhere
-        # blended from the corner poses held in calibration/arm_board.py (docs/INTERFACES.md §2.9).
+        # The real arm: solved from the previous pose, or from the corner poses held in calibration/arm_board.py
+        # (docs/INTERFACES.md §2.9); the first pose of a move may come straight from square_poses.yaml.
         saved = kinematics.stored_pose((board_point[0], board_point[1]), board_point[2], settings["arm_calibration"])
-        if saved is not None:
+        if use_saved and saved is not None:
             return saved
         joints = kinematics.joint_angles_over((board_point[0], board_point[1]), board_point[2], starting_guess,
                                               arm_settings, settings["arm_calibration"])
