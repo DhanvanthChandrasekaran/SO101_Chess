@@ -5,7 +5,8 @@ camera:
   height: 1944
   fourcc: MJPG
   flush_frames: 3         # stale frames dropped per grab
-  exposure: 1080  # set by calibration/camera_exposure.py
+  exposure: hold_auto  # a number = fixed manual exposure (100 us steps); hold_auto = let the camera choose, then freeze it (bright sun)
+  auto_settle_seconds: 4  # hold_auto: how long auto runs before freezing (measured: settled within 4 s)
   white_balance: 4610  # set by calibration/camera_exposure.py
 arm:
   port: /dev/ttyACM0      # follower
