@@ -51,9 +51,9 @@ calibration_max_error_m: 0.005 # TODO confirm; arm_board.py warns if a board edg
 max_speed_scale: 0.45      # keep low until tuned (0.3 -> 0.45, 50% faster: user, 2026-10-31)
 max_joint_speed_deg_s: 60.0  # PLACEHOLDER (x max_speed_scale 0.45 = 27 deg/s); confirm on the arm
 control_hz: 50
-settle_tol_deg: 3.0             # a joint this close to its target counts as arrived (2.0 tripped mid-tour: a joint sagging 2.1 deg)
+settle_tol_deg: 5.0             # a joint this close to its target counts as arrived (2.0 tripped mid-tour: a joint sagging 2.1 deg; 5.0: user)
 step_timeout_s: 5.0
-power_up_speed_scale: 0.1  # used instead of max_speed_scale for the first move after the motors turn on (circle.py, pick_place.py)
+power_up_speed_scale: 0.2  # (0.1 -> 0.2: user) used instead of max_speed_scale for the first move after the motors turn on (circle.py, pick_place.py)
 hover_check_height_m: 0.06 # pick_place.py --hover/--corners/--every-other-square go down to this height above each square
 hover_check_pause_s: 1.0   # pick_place.py --every-other-square waits this long over each square
 
