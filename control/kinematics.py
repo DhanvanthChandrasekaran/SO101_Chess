@@ -17,7 +17,7 @@ AIM_ROUNDS = 3  # joint_angles_over: rounds of "aim, see where the tip lands, sh
 CONVERT_BACK_ROUNDS = 5
 SAME_SPOT_M = 1e-6  # stored_pose: a spot or height this close to a saved one counts as the same
 # arm.yaml settings the saved square poses (calibration/data/square_poses.yaml) depend on
-SQUARE_POSE_SETTINGS = ["tcp_offset_m", "grip_offset_m", "grip_height_frac", "place_drop_m", "hover_height_m", "travel_height_m",
+SQUARE_POSE_SETTINGS = ["tcp_offset_m", "grip_height_frac", "place_drop_m", "hover_height_m", "travel_height_m",
                         "graveyard_release_height_m", "path_step_m", "max_joint_step_deg", "ik_pos_tol_m",
                         "ik_max_iters", "joint_limits_deg"]  # correction rounds in robot_point_to_board; each one shrinks the error many times over
 
@@ -91,14 +91,6 @@ def square_center_on_board(square: int, board_settings: dict) -> tuple[float, fl
     file_index, rank_index = square % 8, square // 8
     size = board_settings["square_size_m"]
     return ((file_index + 0.5) * size, (rank_index + 0.5) * size)
-
-
-def grip_spot_on_board(square: int, board_settings: dict, arm_settings: dict) -> tuple[float, float]:
-    """Return where the arm grips and lets go on a square: its centre shifted by grip_offset_m (x toward the h-file,
-    y toward rank 8), in metres from the outer corner of a1. Raises ValueError if the square number isn't 0-63."""
-    centre_x, centre_y = square_center_on_board(square, board_settings)
-    offset_x, offset_y = arm_settings["grip_offset_m"]
-    return (centre_x + offset_x, centre_y + offset_y)
 
 
 def board_point_to_robot(board_x_y: tuple[float, float], height_above_board: float,

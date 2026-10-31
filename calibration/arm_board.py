@@ -138,7 +138,7 @@ def make_square_poses(arm_settings: dict, board_settings: dict, arm_calibration:
     carry_heights = {name: max(arm_settings["travel_height_m"], height + arm_settings["hover_height_m"])
                      for name, height in piece_heights.items()}
     graveyard_x, graveyard_y, graveyard_height = arm_calibration["graveyard_on_board"]
-    spots = {chess.square_name(square): kinematics.grip_spot_on_board(square, board_settings, arm_settings)
+    spots = {chess.square_name(square): kinematics.square_center_on_board(square, board_settings)
              for square in chess.SQUARES}
     spots[GRAVEYARD] = (graveyard_x, graveyard_y)
 

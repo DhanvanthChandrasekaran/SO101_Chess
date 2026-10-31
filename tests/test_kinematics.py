@@ -273,8 +273,7 @@ def test_every_square_and_graveyard_reachable(arm_settings, board_settings):
                "hover": max(known_heights) + arm_settings["hover_height_m"]}
     if arm_settings["travel_height_m"] is not None:
         heights["travel"] = arm_settings["travel_height_m"]
-    # Where motion grips: the square centre plus grip_offset_m (also where square_poses.yaml saves each spot).
-    spots = {chess.square_name(square): kinematics.grip_spot_on_board(square, board_settings, arm_settings)
+    spots = {chess.square_name(square): kinematics.square_center_on_board(square, board_settings)
              for square in chess.SQUARES}
     graveyard_x, graveyard_y, graveyard_height = calibration["graveyard_on_board"]
     spots["graveyard"] = (graveyard_x, graveyard_y)
