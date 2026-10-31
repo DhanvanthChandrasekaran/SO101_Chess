@@ -17,7 +17,7 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
     for key in ("travel_height_m",):
         if arm_settings[key] is None:
             raise ValueError(f"arm.yaml: {key} must be set")
-    path = {"waypoints": [], "joints": None, "position": None,
+    path = {"waypoints": [], "joints": None, "position": None, "gripper_open": False,
             "last_joints": body_joints(settings["arm_calibration"]["park_pose"])}
 
     for step in steps:
@@ -40,15 +40,18 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
         carry_height = max(arm_settings["travel_height_m"], height + arm_settings["hover_height_m"])
         start_x_y = kinematics.square_center_on_board(start, board_settings)
 
-        path["waypoints"].append(("gripper", "open"))
+        if not path["gripper_open"]:  # it is still open after the previous put-down
+            path["waypoints"].append(("gripper", "open"))
         go_along(path, start_x_y, carry_height, settings, off_board=False)
         go_along(path, start_x_y, grip_height, settings, off_board=False)
         path["waypoints"].append(("gripper", "close"))
+        path["gripper_open"] = False
         go_along(path, start_x_y, carry_height, settings, off_board=False)
         go_along(path, destination, carry_height, settings, off_board=drop_height is not None)
         release_height = grip_height + arm_settings["place_drop_m"] if drop_height is None else drop_height
         go_along(path, destination, release_height, settings, off_board=drop_height is not None)
         path["waypoints"].append(("gripper", "open"))
+        path["gripper_open"] = True
         go_along(path, destination, carry_height, settings, off_board=drop_height is not None)
     return path["waypoints"]
 
