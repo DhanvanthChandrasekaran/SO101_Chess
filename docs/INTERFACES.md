@@ -215,6 +215,10 @@ Example: `plan_waypoints([("move", 12, 28)], {12: 0.028}, settings)` gives 26 wa
 
 ### main.py (not imported by anyone)
 `main(command_line_args: list[str] | None = None) -> int`, with flags `--mock` and `--images DIR` (offline frames). Exit code 0 means the game ended normally, 1 means stopped.
+- A matplotlib window stays open the whole game and refreshes continuously (also while the arm moves, which runs in a background thread with `motion`'s `stop_requested`): the board diagram with the current message, the live top-down camera view (green = piece seen, red box = differs from the game), and "Robot: <last move>  You: <last move>" on top. Space in the window = the human's move is done. Every robot move ("Robot plays e4 (e2e4): white pawn e2 -> e4") and every detected human move ("You played …") is printed and shown.
+- A robot move the arm doesn't make (special move, or `plan_waypoints` raising `ValueError`, e.g. a piece it can't clear near its base) is shown for the human to make on the robot's behalf, then checked like any other. If the arm fails mid-move (`RuntimeError`), it parks and the human is asked to finish the move.
+- After each robot move: compare the camera with `expected_board_state`; on a mismatch look once more, then show the missing/unexpected squares and wait for the human to fix the board and press space (no blind arm retry; user decision 2026-10-31).
+- Log: `data/logs/<YYYYmmdd-HHMMSS>/moves.yaml` (number, colour, move, san, made_by) and `NNN_before.jpg` / `NNN_after.jpg` per move.
 **Ambiguity prompt** (`find_human_move` returns more than one move). `main` builds it from python-chess (colour, piece name, squares):
 ```
 I couldn't tell which capture you made.
