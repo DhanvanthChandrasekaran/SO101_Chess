@@ -60,7 +60,7 @@ def hover_legs(squares: list[int], settings: dict) -> list[list[tuple]]:
     legs = []
     for square in squares:
         start_of_leg = len(path["waypoints"])
-        x_y = kinematics.square_center_on_board(square, settings["board"])
+        x_y = kinematics.grip_spot_on_board(square, settings["board"], settings["arm"])
         if path["position"] is not None:
             motion.go_along(path, path["position"][:2], arm_settings["travel_height_m"], settings, off_board=False)
         motion.go_along(path, x_y, arm_settings["travel_height_m"], settings, off_board=False)
@@ -190,7 +190,7 @@ def every_other_square_legs(arm_board_file: str, settings: dict) -> list[tuple[s
         while True:
             row_legs, spot, joints = [], previous_spot, previous_joints
             for square in row:
-                square_spot = np.array([*kinematics.square_center_on_board(square, board_settings), height])
+                square_spot = np.array([*kinematics.grip_spot_on_board(square, board_settings, arm_settings), height])
                 poses = plan_stretch(spot, square_spot, joints)
                 if poses is None:
                     break

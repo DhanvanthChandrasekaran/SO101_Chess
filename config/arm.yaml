@@ -4,6 +4,7 @@
 urdf_path: control/urdf/so101_new_calib.urdf  # copy of SO-ARM100 Simulation/SO101 (commit a758567), relative to the repo root
 target_frame: gripper_frame_link
 tcp_offset_m: [-0.008, 0.0, 0.004]  # TODO check with a ruler. target_frame -> TCP (centre of a gripped piece at the jaw tips), target_frame axes:
+grip_offset_m: [0.004, 0.0]  # grip/release this far from the square centre: x toward the h-file (robot's right), y toward rank 8 (user: 3-5 mm right, 2026-10-31)
                            # +z out of the jaws, moving jaw on -x. Proposed from the URDF meshes (frame sits at the fixed jaw tip)
 fixed_jaw_tip_m: [0.003, 0.0, 0.006]  # target_frame -> tip of the fixed jaw (from the URDF mesh); probe point for tools/check_fk.py
 fk_check_square_m: 0.13    # side of the square whose corners tools/check_fk.py touches
@@ -50,7 +51,7 @@ calibration_sample_s: 0.5      # average the joint readings over this long when 
 calibration_max_error_m: 0.005 # TODO confirm; arm_board.py warns if a board edge or diagonal is off by more than this
 
 # Speed
-max_speed_scale: 1.0      # keep low until tuned (0.3 -> 0.45 -> 0.8 -> 1.0 = 60 deg/s: user, 2026-10-31)
+max_speed_scale: 2.0      # keep low until tuned (0.3 -> 0.45 -> 0.8 -> 1.0 = 60 deg/s: user, 2026-10-31)
 max_joint_speed_deg_s: 60.0  # PLACEHOLDER (x max_speed_scale 0.45 = 27 deg/s); confirm on the arm
 control_hz: 50
 settle_tol_deg: 5.0             # a joint this close to its target counts as arrived (2.0 tripped mid-tour: a joint sagging 2.1 deg; 5.0: user)

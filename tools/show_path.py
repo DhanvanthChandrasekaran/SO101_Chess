@@ -155,6 +155,8 @@ def describe_plan(waypoints: list[tuple], settings: dict) -> list[str]:
         if kind == "gripper":
             lines.append(f"{target} the gripper")
             continue
+        if kind == "arrive":  # a wait, not a pose; the stretch before it has already been described
+            continue
         tip, _ = kinematics.gripper_position_for(target, settings["arm"], settings["arm_calibration"])
         point = kinematics.robot_point_to_board(tip, settings["arm_calibration"])
         next_kind = waypoints[index + 1][0] if index + 1 < len(waypoints) else None

@@ -43,7 +43,7 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
     for step in steps:
         if step[0] == "move":
             _, start, end = step
-            destination, drop_height = kinematics.square_center_on_board(end, board_settings), None
+            destination, drop_height = kinematics.grip_spot_on_board(end, board_settings, arm_settings), None
         elif step[0] == "remove":
             _, start = step
             graveyard_x, graveyard_y, graveyard_height = settings["arm_calibration"]["graveyard_on_board"]
@@ -58,7 +58,7 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
         grip_height = arm_settings["grip_height_frac"] * height
         # Carry high enough to clear the top of a standing piece with this one hanging below the jaws.
         carry_height = max(arm_settings["travel_height_m"], height + arm_settings["hover_height_m"])
-        start_x_y = kinematics.square_center_on_board(start, board_settings)
+        start_x_y = kinematics.grip_spot_on_board(start, board_settings, arm_settings)
 
         # Near the base the arm can't lift as high; a sideways stretch is a straight line between the two heights.
         carry_from, carry_to = carry_at(start_x_y, carry_height), carry_at(destination, carry_height)
@@ -112,6 +112,9 @@ def go_along(path: dict, board_x_y: tuple[float, float], height: float, settings
         path["waypoints"].append(("go_to", joints))
         path["joints"] = path["last_joints"] = joints
         path["position"] = point
+    # Wait at the end of every straight stretch, so the arm really is above the piece before it goes down
+    # (otherwise a lagging arm cuts the corner diagonally into the pieces).
+    path["waypoints"].append(("arrive", None))
 
 
 def pose_at(board_point: np.ndarray, starting_guess: dict[str, float], settings: dict, off_board: bool,
@@ -180,6 +183,9 @@ def run_waypoints(arm, waypoints: list[tuple], settings: dict, stop_requested=No
             next_kind = waypoints[index + 1][0] if index + 1 < len(waypoints) else None
             if next_kind != "go_to":
                 wait_until_reached(arm, target, arm_settings, stop_requested)
+        elif kind == "arrive":
+            last_target = next(target for kind, target in reversed(waypoints[:index]) if kind == "go_to")
+            wait_until_reached(arm, last_target, arm_settings, stop_requested)
         elif kind == "gripper":
             if target == "close":
                 close_gripper_slowly(arm, arm_settings, stop_requested)
