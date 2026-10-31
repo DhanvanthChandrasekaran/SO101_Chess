@@ -5,8 +5,11 @@ Usage: python calibration/arm_board.py [--output-folder DIR]
 The arm's motors stay switched OFF the whole time, so the arm goes limp: hold it when it starts.
 Touch the fixed jaw's tip to the outer corners of the playing area (the corner of the squares, on the board surface)
 in the order a1, h1, h8, a8, then to the graveyard spot (where captured pieces should land), pressing Enter at each.
-Every square is then found by dividing the edges between the corners into 8. Writes calibration/data/arm_board.yaml.
---refit: recompute arm_board.yaml from its saved joint angles with the current config (no arm needed).
+Every square is then found by dividing the edges between the corners into 8. Writes calibration/data/arm_board.yaml,
+then square_poses.yaml: the arm's joint angles at every height a move uses over each square and the graveyard (needs
+config/park_pose.yaml: the jaws are turned as in the park pose).
+--refit: recompute both from the saved joint angles with the current config (no arm needed). Run it after changing
+heights, piece heights or tcp_offset_m in config/, or after a new park pose.
 Type q and Enter to stop.
 """
 import argparse
@@ -16,6 +19,7 @@ import sys
 import threading
 import time
 
+import chess
 import numpy as np
 import yaml
 from lerobot.model.kinematics import RobotKinematics
@@ -26,6 +30,7 @@ from control import kinematics  # noqa: E402
 
 CORNERS = ["a1", "h1", "h8", "a8"]  # in order round the board
 GRAVEYARD = "graveyard"
+PARK_POSE_FILE = "config/park_pose.yaml"
 SCREEN_REFRESH_S = 0.1
 
 
@@ -120,6 +125,88 @@ def make_arm_board(samples: list[dict], arm_settings: dict, board_settings: dict
             "playing_area_m": float(playing_area), "samples": samples}
 
 
+def make_square_poses(arm_settings: dict, board_settings: dict, arm_calibration: dict) -> dict:
+    """Joint angles at every height a move uses over each square and the graveyard, and how high each spot reaches.
+
+    Uses kinematics.joint_angles_over (the held corner poses, blended). Saves only the heights each spot reaches,
+    and prints the spots that are carried lower or can't reach some grip or release heights.
+    """
+    piece_heights = {name: height for name, height in board_settings["piece_height_m"].items() if height is not None}
+    grip_heights = {name: arm_settings["grip_height_frac"] * height for name, height in piece_heights.items()}
+    # Same carry height as motion.plan_waypoints: clear a standing piece's top with this one hanging below the jaws.
+    carry_heights = {name: max(arm_settings["travel_height_m"], height + arm_settings["hover_height_m"])
+                     for name, height in piece_heights.items()}
+    graveyard_x, graveyard_y, graveyard_height = arm_calibration["graveyard_on_board"]
+    spots = {chess.square_name(square): kinematics.square_center_on_board(square, board_settings)
+             for square in chess.SQUARES}
+    spots[GRAVEYARD] = (graveyard_x, graveyard_y)
+
+    saved, capped, missing = {}, [], []
+    for name, board_x_y in spots.items():
+        if name == GRAVEYARD:
+            low_heights = [graveyard_height + arm_settings["graveyard_release_height_m"]]
+        else:
+            low_heights = sorted(set(list(grip_heights.values())
+                                     + [grip + arm_settings["place_drop_m"] for grip in grip_heights.values()]))
+        ceiling = climb(board_x_y, min(low_heights), max(carry_heights.values()), arm_settings, arm_calibration)
+        ceiling = 0.0 if ceiling is None else ceiling
+        if ceiling < max(carry_heights.values()) - 1e-9:
+            capped.append(f"{name} {ceiling * 100:.1f} cm")
+        too_high = [height for height in low_heights if height > ceiling + 1e-9]
+        if too_high:
+            missing.append(f"{name} ({', '.join(f'{height * 100:.1f}' for height in too_high)} cm)")
+        # Only heights the arm reaches here; a move needing another one can't be planned (main asks the human).
+        heights = sorted(set([round(height, 6) for height in low_heights if height <= ceiling + 1e-9]
+                             + [round(min(carry, ceiling), 6) for carry in carry_heights.values() if ceiling > 0]))
+        poses = []
+        for height in heights:
+            joints = kinematics.joint_angles_over(board_x_y, height, None, arm_settings, arm_calibration)
+            if joints is not None:
+                poses.append({"height_m": float(height), "joint_angles": joints})
+        saved[name] = {"board_x_y": [float(value) for value in board_x_y], "ceiling_m": float(ceiling), "poses": poses}
+    if capped:
+        print(f"Carried lower than the normal {max(carry_heights.values()) * 100:.0f} cm (the arm can't reach higher "
+              f"there): {', '.join(capped)}")
+    if missing:
+        print("Grip or release heights the arm can't reach (moves needing them are left to the human): "
+              + ", ".join(missing))
+    made_with = kinematics.square_poses_made_with(arm_settings, board_settings, arm_calibration["park_pose"])
+    return {"made_with": made_with, "spots": saved}
+
+
+def climb(board_x_y: tuple[float, float], lowest: float, highest: float, arm_settings: dict,
+          arm_calibration: dict) -> float | None:
+    """The highest height up to `highest` reached by going up from `lowest` in path_step_m steps, without a joint
+    changing more than max_joint_step_deg between steps (that would be the arm switching shape). None if `lowest`
+    itself can't be reached."""
+    heights = list(np.arange(lowest, highest, arm_settings["path_step_m"])) + [highest]
+    reached, previous = None, None
+    for height in heights:
+        joints = kinematics.joint_angles_over(board_x_y, float(height), previous, arm_settings, arm_calibration)
+        if joints is None:
+            break
+        if previous is not None and max(abs(joints[joint] - previous[joint]) for joint in joints) > \
+                arm_settings["max_joint_step_deg"]:
+            break
+        reached, previous = float(height), joints
+    return reached
+
+
+def write_square_poses(output_folder: str, arm_settings: dict, board_settings: dict) -> None:
+    """Load the board just saved and write square_poses.yaml next to it."""
+    if not os.path.exists(PARK_POSE_FILE):
+        print(f"{PARK_POSE_FILE} is missing, so square_poses.yaml wasn't made: run calibration/park_pose.py, "
+              "then calibration/arm_board.py --refit")
+        return
+    with open(PARK_POSE_FILE) as f:
+        park_pose = yaml.safe_load(f)
+    arm_calibration = kinematics.load_arm_calibration(output_folder, arm_settings, board_settings, park_pose,
+                                                      allow_rough_defaults=False)
+    print("Working out the arm's pose over every square (takes a minute)...")
+    save_yaml(make_square_poses(arm_settings, board_settings, arm_calibration),
+              os.path.join(output_folder, "square_poses.yaml"), "calibration/arm_board.py")
+
+
 def save_yaml(contents: dict, path: str, written_by: str) -> None:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w") as f:
@@ -151,6 +238,7 @@ def main(command_line_args: list[str] | None = None) -> int:
             samples = yaml.safe_load(f)["samples"]
         save_yaml(make_arm_board(samples, arm_settings, board_settings, arm_model_only), board_file,
                   "calibration/arm_board.py")
+        write_square_poses(args.output_folder, arm_settings, board_settings)
         return 0
 
     jaw_tip_settings = dict(arm_settings, tcp_offset_m=arm_settings["fixed_jaw_tip_m"])
@@ -173,6 +261,7 @@ def main(command_line_args: list[str] | None = None) -> int:
         robot.bus.disconnect(disable_torque=True)
     save_yaml(make_arm_board(samples, arm_settings, board_settings, arm_model_only), board_file,
               "calibration/arm_board.py")
+    write_square_poses(args.output_folder, arm_settings, board_settings)
     print("Next: PYTHONPATH= pytest checks that the arm can reach every square and the graveyard.")
     return 0
 

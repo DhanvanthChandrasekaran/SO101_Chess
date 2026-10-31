@@ -229,11 +229,32 @@ def test_joint_angles_over_reaches_the_spot_with_the_park_roll(tmp_path, arm_set
                                      dict(made_up_calibration, corner_joint_angles=None))
 
 
+def test_stored_pose_and_highest_reach_look_up_exact_spots(made_up_calibration, arm_settings, board_settings):
+    e4 = kinematics.square_center_on_board(chess.E4, board_settings)
+    joints = {joint: 1.0 for joint in kinematics.BODY_JOINTS}
+    calibration = dict(made_up_calibration, square_poses={"made_with": {}, "spots": {
+        "e4": {"board_x_y": list(e4), "ceiling_m": 0.06, "poses": [{"height_m": 0.02, "joint_angles": joints}]}}})
+    assert kinematics.stored_pose(e4, 0.02, calibration) == joints
+    assert kinematics.stored_pose(e4, 0.03, calibration) is None
+    assert kinematics.stored_pose((e4[0] + 0.001, e4[1]), 0.02, calibration) is None
+    assert kinematics.highest_reach_at(e4, calibration) == 0.06
+    assert kinematics.highest_reach_at((0.0, 0.0), calibration) is None
+    assert kinematics.stored_pose(e4, 0.02, made_up_calibration) is None  # no square_poses.yaml
+
+
+def test_square_poses_made_with_changes_with_the_settings(arm_settings, board_settings):
+    park = {"wrist_roll": 96.0}
+    before = kinematics.square_poses_made_with(arm_settings, board_settings, park)
+    assert before == kinematics.square_poses_made_with(dict(arm_settings), dict(board_settings), dict(park))
+    assert before != kinematics.square_poses_made_with(dict(arm_settings, travel_height_m=0.2), board_settings, park)
+    assert before != kinematics.square_poses_made_with(arm_settings, board_settings, {"wrist_roll": 90.0})
+
+
 def test_every_square_and_graveyard_reachable(arm_settings, board_settings):
     """The real setup: every square at the heights the arm uses, plus the graveyard. Lists what can't be reached.
 
     Uses calibration/data/arm_board.yaml and config/park_pose.yaml, or the rough ones in arm.yaml (nominal) until
-    they exist.
+    they exist. With square_poses.yaml, each spot is checked only up to the height it says the arm reaches there.
     """
     schedule = ("reach_near_m", "reach_far_m", "pitch_near_deg", "pitch_far_deg", "wrist_roll_deg")
     unset = [key for key in schedule if arm_settings[key] is None]
@@ -262,6 +283,11 @@ def test_every_square_and_graveyard_reachable(arm_settings, board_settings):
         for height_name, height in heights.items():
             if name == "graveyard" and height_name == "grip":
                 height = graveyard_height + arm_settings["graveyard_release_height_m"]  # where captures are let go
+            ceiling = kinematics.highest_reach_at(board_x_y, calibration)
+            if ceiling is not None:
+                # square_poses.yaml says the arm can't go higher here (near its base): motion caps the carry there
+                # and leaves moves that can't clear the piece to the human. Check up to that height.
+                height = min(height, ceiling)
             point = kinematics.board_point_to_robot(board_x_y, height, calibration)
             tilt = kinematics.gripper_tilt_for(point, arm_settings)
             # The same way motion.pose_at reaches it: from the recorded corner poses if there are any, otherwise

@@ -14,7 +14,12 @@ BOARD_FACING_ROBOT = np.array([[0.0, 1.0, 0.0],
                                [0.0, 0.0, 1.0]])
 CORNER_NAMES = ["a1", "h1", "h8", "a8"]  # order of the corners everywhere: round the board from a1
 AIM_ROUNDS = 3  # joint_angles_over: rounds of "aim, see where the tip lands, shift the aim"; each shrinks the miss a lot
-CONVERT_BACK_ROUNDS = 5  # correction rounds in robot_point_to_board; each one shrinks the error many times over
+CONVERT_BACK_ROUNDS = 5
+SAME_SPOT_M = 1e-6  # stored_pose: a spot or height this close to a saved one counts as the same
+# arm.yaml settings the saved square poses (calibration/data/square_poses.yaml) depend on
+SQUARE_POSE_SETTINGS = ["tcp_offset_m", "grip_height_frac", "place_drop_m", "hover_height_m", "travel_height_m",
+                        "graveyard_release_height_m", "path_step_m", "max_joint_step_deg", "ik_pos_tol_m",
+                        "ik_max_iters", "joint_limits_deg"]  # correction rounds in robot_point_to_board; each one shrinks the error many times over
 
 
 def load_arm_calibration(calibration_folder: str, arm_settings: dict, board_settings: dict,
@@ -61,7 +66,11 @@ def load_arm_calibration(calibration_folder: str, arm_settings: dict, board_sett
                        "playing_area_m": playing_area,
                        "board_to_robot_transform": fit_board(corners_on_board, corners_from_robot),
                        "park_pose": park_pose, "corner_joint_angles": corner_joint_angles,
-                       "graveyard_joint_angles": graveyard_joint_angles}
+                       "graveyard_joint_angles": graveyard_joint_angles, "square_poses": None}
+    poses_file = os.path.join(calibration_folder, "square_poses.yaml")
+    if os.path.exists(poses_file):
+        with open(poses_file) as f:
+            arm_calibration["square_poses"] = yaml.safe_load(f)
     if graveyard_from_robot is not None:
         graveyard = robot_point_to_board(graveyard_from_robot, arm_calibration)
     else:
@@ -177,6 +186,44 @@ def joint_angles_over(board_x_y: tuple[float, float], height_above_board: float,
         if within_limits(joint_angles, arm_settings):
             return joint_angles
     return None
+
+
+def stored_pose(board_x_y: tuple[float, float], height_above_board: float,
+                arm_calibration: dict) -> dict[str, float] | None:
+    """The joint angles saved in square_poses.yaml for exactly this spot and height, or None if there are none."""
+    spot = saved_spot_at(board_x_y, arm_calibration)
+    if spot is None:
+        return None
+    for pose in spot["poses"]:
+        if abs(pose["height_m"] - height_above_board) < SAME_SPOT_M:
+            return dict(pose["joint_angles"])
+    return None
+
+
+def highest_reach_at(board_x_y: tuple[float, float], arm_calibration: dict) -> float | None:
+    """How high the arm can reach above this saved spot (square centre or graveyard), or None if it isn't saved."""
+    spot = saved_spot_at(board_x_y, arm_calibration)
+    return None if spot is None else spot["ceiling_m"]
+
+
+def saved_spot_at(board_x_y: tuple[float, float], arm_calibration: dict) -> dict | None:
+    """The square_poses.yaml entry for this board spot, or None."""
+    square_poses = arm_calibration.get("square_poses")
+    if not square_poses:
+        return None
+    for spot in square_poses["spots"].values():
+        if math.dist(spot["board_x_y"], board_x_y) < SAME_SPOT_M:
+            return spot
+    return None
+
+
+def square_poses_made_with(arm_settings: dict, board_settings: dict, park_pose: dict) -> dict:
+    """The settings the saved square poses depend on, to check a saved file against the current config."""
+    made_with = {key: arm_settings[key] for key in SQUARE_POSE_SETTINGS}
+    made_with["piece_height_m"] = dict(board_settings["piece_height_m"])
+    made_with["square_size_m"] = board_settings["square_size_m"]
+    made_with["park_wrist_roll_deg"] = round(float(park_pose["wrist_roll"]), 6)
+    return made_with
 
 
 def within_limits(joint_angles: dict[str, float], arm_settings: dict) -> bool:

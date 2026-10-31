@@ -43,6 +43,7 @@ def main(command_line_args: list[str] | None = None) -> int:
         return 1
     save_yaml(pose, PARK_POSE_FILE, "calibration/park_pose.py")
     print("Joint angles (deg; gripper 0-100): " + ", ".join(f"{joint} {angle:+.1f}" for joint, angle in pose.items()))
+    print("The saved square poses use this pose's wrist roll: now run python calibration/arm_board.py --refit")
     return 0
 
 

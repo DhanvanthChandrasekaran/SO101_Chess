@@ -31,6 +31,7 @@ hover_height_m: 0.07       # above the piece top before descending
 travel_height_m: 0.10      # must clear a king while carrying a king (> ~0.09): 4.9 cm king + 3.4 cm grip + margin
 grip_height_frac: 0.7      # fraction of piece height to grip at
 place_drop_m: 0.003        # release this far above contact
+min_clearance_m: 0.01      # the open jaws must come in at least this far above the top of the piece they pick
 graveyard_release_height_m: 0.05  # TODO let captured pieces go this high above the graveyard spot you touched (they all go there; a tray is best)
 path_step_m: 0.02          # in-between poses this far apart along each straight stretch of the path
 max_joint_step_deg: 15.0   # planning fails if a joint jumps more than this between neighbouring poses (arm flipping)

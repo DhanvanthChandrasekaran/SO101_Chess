@@ -3,11 +3,16 @@ import logging
 import math
 import time
 
+import chess
 import numpy as np
 
 from control import kinematics
 
 logger = logging.getLogger(__name__)
+
+
+class StopRequested(RuntimeError):
+    """Raised by run_waypoints and park when their stop_requested event is set; the arm holds where it is."""
 
 
 def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings: dict) -> list[tuple]:
@@ -20,8 +25,20 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
     for key in ("travel_height_m",):
         if arm_settings[key] is None:
             raise ValueError(f"arm.yaml: {key} must be set")
+    arm_calibration = settings["arm_calibration"]
+    if arm_calibration.get("corner_joint_angles"):
+        # The real arm: the saved poses must match the current settings, or the arm would go somewhere stale.
+        current = kinematics.square_poses_made_with(arm_settings, board_settings, arm_calibration["park_pose"])
+        if not arm_calibration.get("square_poses") or arm_calibration["square_poses"]["made_with"] != current:
+            raise ValueError("calibration/data/square_poses.yaml is missing or made with other settings: "
+                             "run python calibration/arm_board.py --refit")
     path = {"waypoints": [], "joints": None, "position": None, "gripper_open": False,
-            "last_joints": body_joints(settings["arm_calibration"]["park_pose"])}
+            "last_joints": body_joints(arm_calibration["park_pose"])}
+
+    def carry_at(board_x_y, wanted):
+        """The carry height over this spot: as wanted, or lower where the arm can't reach that high."""
+        ceiling = kinematics.highest_reach_at(board_x_y, arm_calibration)
+        return wanted if ceiling is None else min(wanted, ceiling)
 
     for step in steps:
         if step[0] == "move":
@@ -43,19 +60,26 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
         carry_height = max(arm_settings["travel_height_m"], height + arm_settings["hover_height_m"])
         start_x_y = kinematics.square_center_on_board(start, board_settings)
 
+        # Near the base the arm can't lift as high; a sideways stretch is a straight line between the two heights.
+        carry_from, carry_to = carry_at(start_x_y, carry_height), carry_at(destination, carry_height)
+        if carry_from < height + arm_settings["min_clearance_m"]:
+            # The open jaws must arrive above the piece's top, or they would hit it on the way in.
+            raise ValueError(f"the arm can only reach {carry_from * 100:.1f} cm above {chess.square_name(start)}, "
+                             f"not above the {height * 100:.1f} cm piece there")
+
         if not path["gripper_open"]:  # it is still open after the previous put-down
             path["waypoints"].append(("gripper", "open"))
-        go_along(path, start_x_y, carry_height, settings, off_board=False)
+        go_along(path, start_x_y, carry_from, settings, off_board=False)
         go_along(path, start_x_y, grip_height, settings, off_board=False)
         path["waypoints"].append(("gripper", "close"))
         path["gripper_open"] = False
-        go_along(path, start_x_y, carry_height, settings, off_board=False)
-        go_along(path, destination, carry_height, settings, off_board=drop_height is not None)
+        go_along(path, start_x_y, carry_from, settings, off_board=False)
+        go_along(path, destination, carry_to, settings, off_board=drop_height is not None)
         release_height = grip_height + arm_settings["place_drop_m"] if drop_height is None else drop_height
         go_along(path, destination, release_height, settings, off_board=drop_height is not None)
         path["waypoints"].append(("gripper", "open"))
         path["gripper_open"] = True
-        go_along(path, destination, carry_height, settings, off_board=drop_height is not None)
+        go_along(path, destination, carry_to, settings, off_board=drop_height is not None)
     return path["waypoints"]
 
 
@@ -96,7 +120,11 @@ def pose_at(board_point: np.ndarray, starting_guess: dict[str, float], settings:
     if not off_board and not on_board_area(board_point, settings):
         raise ValueError(f"board point {np.round(board_point, 3)} is outside the board area")
     if settings["arm_calibration"].get("corner_joint_angles"):
-        # The real arm: blended from the corner poses held in calibration/arm_board.py (docs/INTERFACES.md §2.9).
+        # The real arm: over a square centre or the graveyard, the pose saved in square_poses.yaml; elsewhere
+        # blended from the corner poses held in calibration/arm_board.py (docs/INTERFACES.md §2.9).
+        saved = kinematics.stored_pose((board_point[0], board_point[1]), board_point[2], settings["arm_calibration"])
+        if saved is not None:
+            return saved
         joints = kinematics.joint_angles_over((board_point[0], board_point[1]), board_point[2], starting_guess,
                                               arm_settings, settings["arm_calibration"])
         if joints is None:
@@ -129,8 +157,11 @@ def body_joints(joint_angles: dict[str, float]) -> dict[str, float]:
     return {joint: joint_angles[joint] for joint in kinematics.BODY_JOINTS}
 
 
-def run_waypoints(arm, waypoints: list[tuple], settings: dict) -> None:
-    """Move the arm through the waypoints slowly and smoothly. Raises RuntimeError if the arm doesn't get there."""
+def run_waypoints(arm, waypoints: list[tuple], settings: dict, stop_requested=None) -> None:
+    """Move the arm through the waypoints slowly and smoothly. Raises RuntimeError if the arm doesn't get there.
+
+    `stop_requested` (a threading.Event, optional): once set, it stops within one tick and raises StopRequested.
+    """
     arm_settings = settings["arm"]
     for key in ("max_joint_speed_deg_s", "gripper_open", "gripper_close", "gripper_close_speed_per_s"):
         if arm_settings[key] is None:
@@ -138,15 +169,15 @@ def run_waypoints(arm, waypoints: list[tuple], settings: dict) -> None:
     arm.set_gripper_strength(arm_settings["gripper_torque"])
     for index, (kind, target) in enumerate(waypoints):
         if kind == "go_to":
-            move_joints(arm, target, arm_settings)
+            move_joints(arm, target, arm_settings, stop_requested)
             # Stop and check only where it matters (before the gripper acts, and at the end), so the arm
             # streams smoothly through the in-between poses instead of halting at each.
             next_kind = waypoints[index + 1][0] if index + 1 < len(waypoints) else None
             if next_kind != "go_to":
-                wait_until_reached(arm, target, arm_settings)
+                wait_until_reached(arm, target, arm_settings, stop_requested)
         elif kind == "gripper":
             if target == "close":
-                close_gripper_slowly(arm, arm_settings)
+                close_gripper_slowly(arm, arm_settings, stop_requested)
             else:
                 arm.set_joint_targets({"gripper": arm_settings["gripper_open"]})
             time.sleep(arm_settings["gripper_wait_s"])
@@ -154,14 +185,14 @@ def run_waypoints(arm, waypoints: list[tuple], settings: dict) -> None:
             raise ValueError(f"unknown waypoint {kind}")
 
 
-def close_gripper_slowly(arm, arm_settings: dict) -> None:
+def close_gripper_slowly(arm, arm_settings: dict, stop_requested=None) -> None:
     """Close the gripper at gripper_close_speed_per_s (gripper units, 0-100, per second), so it settles gently on the piece."""
     # move_joints moves any joints at a given speed; for the gripper that speed is in its 0-100 units, not degrees.
     gripper_speed = dict(arm_settings, max_joint_speed_deg_s=arm_settings["gripper_close_speed_per_s"], max_speed_scale=1.0)
-    move_joints(arm, {"gripper": arm_settings["gripper_close"]}, gripper_speed)
+    move_joints(arm, {"gripper": arm_settings["gripper_close"]}, gripper_speed, stop_requested)
 
 
-def move_joints(arm, target: dict[str, float], arm_settings: dict) -> None:
+def move_joints(arm, target: dict[str, float], arm_settings: dict, stop_requested=None) -> None:
     """Send small steps from the arm's current angles to the target, so no joint goes faster than the speed limit.
 
     Moves slower (and warns) while any arm joint is working harder than load_slow_down_pct.
@@ -173,6 +204,7 @@ def move_joints(arm, target: dict[str, float], arm_settings: dict) -> None:
     share_per_tick = 1.0 if farthest == 0 else min(1.0, speed * tick / farthest)
     share, slowed_down = 0.0, False
     while share < 1.0:
+        check_stop(stop_requested)
         loads = arm.read_motor_loads()
         # The gripper is left out: it strains on purpose while it holds a piece.
         hardest_joint = max(kinematics.BODY_JOINTS, key=lambda joint: loads[joint])
@@ -188,10 +220,11 @@ def move_joints(arm, target: dict[str, float], arm_settings: dict) -> None:
         time.sleep(tick)  # short sleeps keep Ctrl-C quick
 
 
-def wait_until_reached(arm, target: dict[str, float], arm_settings: dict) -> None:
+def wait_until_reached(arm, target: dict[str, float], arm_settings: dict, stop_requested=None) -> None:
     """Wait until every joint is within settle_tol_deg of the target. RuntimeError after step_timeout_s."""
     deadline = time.monotonic() + arm_settings["step_timeout_s"]
     while True:
+        check_stop(stop_requested)
         now = arm.read_joint_angles()
         furthest_joint = max(target, key=lambda joint: abs(now[joint] - target[joint]))
         worst = abs(now[furthest_joint] - target[furthest_joint])
@@ -203,7 +236,13 @@ def wait_until_reached(arm, target: dict[str, float], arm_settings: dict) -> Non
         time.sleep(1.0 / arm_settings["control_hz"])
 
 
-def park(arm, settings: dict) -> None:
+def check_stop(stop_requested) -> None:
+    """Raise StopRequested if the stop_requested event (or None) is set."""
+    if stop_requested is not None and stop_requested.is_set():
+        raise StopRequested("stop requested")
+
+
+def park(arm, settings: dict, stop_requested=None) -> None:
     """Move the arm to its recorded resting pose, out of the camera's view."""
     arm_settings = settings["arm"]
     arm_calibration = settings["arm_calibration"]
@@ -214,9 +253,10 @@ def park(arm, settings: dict) -> None:
     if arm_settings["travel_height_m"] is not None and height < arm_settings["travel_height_m"]:
         lifted = np.array([board_x, board_y, arm_settings["travel_height_m"]])
         try:
-            move_joints(arm, pose_at(lifted, body_joints(current), settings, off_board=True), arm_settings)
+            move_joints(arm, pose_at(lifted, body_joints(current), settings, off_board=True), arm_settings,
+                        stop_requested)
         except ValueError:
             pass  # can't lift straight up from here: go to the park pose directly
     park_pose = arm_calibration["park_pose"]
-    move_joints(arm, park_pose, arm_settings)
-    wait_until_reached(arm, park_pose, arm_settings)
+    move_joints(arm, park_pose, arm_settings, stop_requested)
+    wait_until_reached(arm, park_pose, arm_settings, stop_requested)
