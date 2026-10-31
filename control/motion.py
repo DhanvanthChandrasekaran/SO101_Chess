@@ -1,10 +1,13 @@
 """Plans and runs the arm's path for each step of a move: pick up, carry, put down, and park out of the way."""
+import logging
 import math
 import time
 
 import numpy as np
 
 from control import kinematics
+
+logger = logging.getLogger(__name__)
 
 
 def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings: dict) -> list[tuple]:
@@ -143,14 +146,28 @@ def run_waypoints(arm, waypoints: list[tuple], settings: dict) -> None:
 
 
 def move_joints(arm, target: dict[str, float], arm_settings: dict) -> None:
-    """Send small steps from the arm's current angles to the target, so no joint goes faster than the speed limit."""
+    """Send small steps from the arm's current angles to the target, so no joint goes faster than the speed limit.
+
+    Moves slower (and warns) while any arm joint is working harder than load_slow_down_pct.
+    """
     speed = arm_settings["max_joint_speed_deg_s"] * arm_settings["max_speed_scale"]
     tick = 1.0 / arm_settings["control_hz"]
     start = arm.read_joint_angles()
     farthest = max(abs(target[joint] - start[joint]) for joint in target)
-    ticks = max(1, math.ceil(farthest / (speed * tick)))
-    for i in range(1, ticks + 1):
-        share = i / ticks
+    share_per_tick = 1.0 if farthest == 0 else min(1.0, speed * tick / farthest)
+    share, slowed_down = 0.0, False
+    while share < 1.0:
+        loads = arm.read_motor_loads()
+        # The gripper is left out: it strains on purpose while it holds a piece.
+        hardest_joint = max(kinematics.BODY_JOINTS, key=lambda joint: loads[joint])
+        straining = loads[hardest_joint] > arm_settings["load_slow_down_pct"]
+        if straining and not slowed_down:
+            logger.warning("%s working hard (%.0f%% of full torque): slowing down", hardest_joint,
+                           loads[hardest_joint])
+        elif slowed_down and not straining:
+            logger.warning("load back to normal: full speed again")
+        slowed_down = straining
+        share = min(1.0, share + share_per_tick * (arm_settings["slow_down_factor"] if straining else 1.0))
         arm.set_joint_targets({joint: start[joint] + share * (target[joint] - start[joint]) for joint in target})
         time.sleep(tick)  # short sleeps keep Ctrl-C quick
 

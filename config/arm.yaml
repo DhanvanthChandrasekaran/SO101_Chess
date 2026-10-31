@@ -12,7 +12,7 @@ ik_max_iters: 50
 ik_pos_tol_m: 0.002        # FK check after IK; worse -> unreachable
 ik_pitch_tol_deg: 3.0
 ik_fallback_guess_deg: {shoulder_pan: 0.0, shoulder_lift: -30.0, elbow_flex: 30.0, wrist_flex: 60.0, wrist_roll: 90.0}  # retry IK from here if starting from the previous pose fails
-joint_limits_deg:          # TODO: read from teleop; arm.send clamps, ik rejects. null = only the URDF limit applies
+joint_limits_deg:          # null = only the URDF limit (IK) and the motors' calibrated range (hardware) apply (user, 2026-10-31)
   shoulder_pan: [null, null]
   shoulder_lift: [null, null]
   elbow_flex: [null, null]
@@ -40,7 +40,7 @@ workspace_margin_m: 0.02   # allowed beyond the playing area edge
 # Gripper (lerobot 0-100). Close past the piece; torque limit sets squeeze force.
 gripper_open: 50.0         # PLACEHOLDER: check which end of 0-100 is open on the arm
 gripper_close: 0.0         # PLACEHOLDER (fully closed is fine)
-gripper_torque: 300        # TODO Max_Torque_Limit 0-1000 (lerobot default 500)
+gripper_torque: 300        # TODO gripper squeeze, torque limit 0-1000 (lerobot default 500)
 gripper_wait_s: 0.4
 
 # calibration/arm_board.py (hand-guided, torque off)
@@ -53,6 +53,22 @@ max_joint_speed_deg_s: 60.0  # PLACEHOLDER (x max_speed_scale 0.3 = 18 deg/s); c
 control_hz: 50
 settle_tol_deg: 2.0
 step_timeout_s: 5.0
+power_up_speed_scale: 0.1  # used instead of max_speed_scale for the first move after the motors turn on (circle.py)
+
+# Motor safety (control/arm.py and control/motion.py). Loads are % of a motor's full torque, 0-100.
+motor_acceleration: 20         # TODO tune. How sharply motors speed up/slow down, 0-254 (lerobot uses 254, the harshest)
+max_jump_on_power_up_deg: 3.0  # if a joint moves more than this when the motors turn on, turn them off and stop
+power_up_check_s: 0.3          # wait this long after turning the motors on before checking for that jump
+max_step_per_command_deg: 5.0  # TODO tune. A single command may move a joint at most this far from where it is
+load_slow_down_pct: 50         # TODO tune. Above this load on any arm joint, motion slows down and warns
+slow_down_factor: 0.25         # ...to this fraction of the normal speed
+load_give_way_pct: 80          # TODO tune. Above this load a joint stops pushing (holds where it is) and warns
+blocked_time_s: 1.0            # if a joint stays above load_give_way_pct this long, the arm holds still and stops
+
+# tests/hardware/circle.py
+circle_test:
+  radius_m: 0.03           # circle radius around the spot you held the tip at
+  laps: 3
 
 # Used ONLY with --mock when calibration/data/ is missing
 nominal:

@@ -61,8 +61,10 @@ Order: 1, then 2 and 3 in either order (independent), then 4, then 5.
 ## control/arm.py (milestones 3-4)
 - [ ] Gripper 0-100: which end is open; `gripper_open`/`gripper_close` values.
 - [ ] Gripper force: closing past the piece with `gripper_torque` (Max_Torque_Limit). lerobot also sets `Overload_Torque=25%` on the gripper, so check the grip doesn't weaken during a long stall (a carried king slipping).
-- [ ] Joint limits per joint (from teleop).
-- [ ] The user plans to recalibrate the follower (currently `HAM_follower_001`).
+- [x] Joint limits per joint: left null (user, 2026-10-31), so only the motors' calibrated range limits the arm.
+- [x] Follower recalibrated by the user (2026-10-31, still `HAM_follower_001`). Don't remind again.
+- [ ] First powered run: `python tests/hardware/circle.py`. Tune the guessed safety values in `arm.yaml` (Motor safety block: `motor_acceleration`, `max_step_per_command_deg`, `load_slow_down_pct`, `load_give_way_pct`) from the highest loads it prints; holding against gravity at full stretch may already load `shoulder_lift` a lot.
+- [ ] Check on the bench that `set_gripper_strength` (RAM `Torque_Limit`) really changes the grip force, and whether turning the torque on resets it.
 
 ## control/motion.py
 - [ ] **`travel_height_m` must clear a king while carrying a king**: carried piece bottom = travel z − grip z. With grip at 0.7 × 4.9 cm ≈ 3.4 cm, travel needs > 4.9 + 3.4 + margin ≈ 9-10 cm. `hover_height_m: 0.07` is "above the piece top", so it's fine.
