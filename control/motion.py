@@ -132,7 +132,7 @@ def body_joints(joint_angles: dict[str, float]) -> dict[str, float]:
 def run_waypoints(arm, waypoints: list[tuple], settings: dict) -> None:
     """Move the arm through the waypoints slowly and smoothly. Raises RuntimeError if the arm doesn't get there."""
     arm_settings = settings["arm"]
-    for key in ("max_joint_speed_deg_s", "gripper_open", "gripper_close"):
+    for key in ("max_joint_speed_deg_s", "gripper_open", "gripper_close", "gripper_close_speed_per_s"):
         if arm_settings[key] is None:
             raise ValueError(f"arm.yaml: {key} must be set")
     arm.set_gripper_strength(arm_settings["gripper_torque"])
@@ -145,11 +145,20 @@ def run_waypoints(arm, waypoints: list[tuple], settings: dict) -> None:
             if next_kind != "go_to":
                 wait_until_reached(arm, target, arm_settings)
         elif kind == "gripper":
-            value = arm_settings["gripper_open"] if target == "open" else arm_settings["gripper_close"]
-            arm.set_joint_targets({"gripper": value})
+            if target == "close":
+                close_gripper_slowly(arm, arm_settings)
+            else:
+                arm.set_joint_targets({"gripper": arm_settings["gripper_open"]})
             time.sleep(arm_settings["gripper_wait_s"])
         else:
             raise ValueError(f"unknown waypoint {kind}")
+
+
+def close_gripper_slowly(arm, arm_settings: dict) -> None:
+    """Close the gripper at gripper_close_speed_per_s (gripper units, 0-100, per second), so it settles gently on the piece."""
+    # move_joints moves any joints at a given speed; for the gripper that speed is in its 0-100 units, not degrees.
+    gripper_speed = dict(arm_settings, max_joint_speed_deg_s=arm_settings["gripper_close_speed_per_s"], max_speed_scale=1.0)
+    move_joints(arm, {"gripper": arm_settings["gripper_close"]}, gripper_speed)
 
 
 def move_joints(arm, target: dict[str, float], arm_settings: dict) -> None:
