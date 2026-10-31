@@ -1,10 +1,14 @@
 """Run by hand (NOT collected by pytest): python tests/hardware/pick_place.py e2 e4 [--capture] [--mock]
                                          python tests/hardware/pick_place.py --hover a1 h1 h8 a8 d4 e5 [--mock]
+                                         python tests/hardware/pick_place.py --corners [--mock]
 
 Picks up the piece on the first square and puts it on the second. With --capture it first takes the piece on the
 second square to the graveyard. Prints the plan in words, parks slowly, runs it, parks, and prints how long it took.
 --hover (no pieces needed) instead goes down to hover_check_height_m above each square in turn and waits for Enter,
 so you can check the gripper tip is over the centre.
+--corners (no pieces needed) goes back to the four corner poses recorded by calibration/arm_board.py, shifted straight
+up so the jaw tip is hover_check_height_m above each spot it touched, and waits for Enter at each. The arm keeps the
+shape you held it in; between corners it lifts to travel_height_m, or as high as it can reach there.
 Without --mock the REAL ARM MOVES. --mock is a dry run on the pretend arm (to see the move, use tools/show_path.py
 instead). Ctrl-C parks the arm and turns the motors off; a second Ctrl-C turns them off at once.
 """
@@ -14,6 +18,7 @@ import sys
 import time
 
 import chess
+import numpy as np
 import yaml
 
 # Run as a script from the repo root, so make the project folders importable.
@@ -53,17 +58,65 @@ def hover_legs(squares: list[int], settings: dict) -> list[list[tuple]]:
     return legs
 
 
+def corner_legs(arm_board_file: str, settings: dict) -> list[tuple[str, list[tuple]]]:
+    """For each recorded corner: (name, waypoints up from the previous corner, across, and down to just above it).
+
+    The gripper starts from the pose recorded at the corner and is moved straight up in steps of path_step_m,
+    each search starting from the last, so the arm keeps the shape you held it in. Between corners it
+    lifts to travel_height_m, or as high as it can reach there. Raises ValueError if 2 cm up can't be reached.
+    """
+    arm_settings, arm_model = settings["arm"], settings["arm_calibration"]["arm_model"]
+    with open(arm_board_file) as f:
+        samples = [sample for sample in yaml.safe_load(f)["samples"] if sample["spot"] != "graveyard"]
+    legs, previous_travel_pose = [], None
+    for sample in samples:
+        held = np.array([sample["joint_angles"][joint] for joint in kinematics.BODY_JOINTS])
+        held_frame = arm_model.forward_kinematics(held)
+        # hover_check_height_m first, then up path_step_m at a time to travel_height_m.
+        check_height, step = arm_settings["hover_check_height_m"], arm_settings["path_step_m"]
+        heights = [check_height + i * step for i in range(int((arm_settings["travel_height_m"] - check_height) / step) + 1)]
+        joints, poses = held, []
+        for height in heights:
+            target = held_frame.copy()
+            target[2, 3] += height  # the whole gripper moves straight up, so the jaw tip does too
+            # Steer only the position: near full stretch (h8, a8) the arm can't also keep the exact orientation
+            # while it rises, and trying makes the search jump. Starting from the held pose, the tilt drifts little.
+            found = arm_model.inverse_kinematics(joints, target, position_weight=1.0, orientation_weight=0.0,
+                                                 max_iters=arm_settings["ik_max_iters"])
+            missed_by = np.linalg.norm(arm_model.forward_kinematics(found)[:3, 3] - target[:3, 3])
+            # A big joint change for a small lift means the arm would switch to another shape: stop there.
+            if missed_by > arm_settings["ik_pos_tol_m"] or np.abs(found - joints).max() > arm_settings["max_joint_step_deg"]:
+                break
+            joints = found
+            poses.append(("go_to", dict(zip(kinematics.BODY_JOINTS, map(float, found)))))
+        if not poses:
+            raise ValueError(f"can't reach {check_height * 100:.0f} cm above the {sample['spot']} corner")
+        lift = heights[len(poses) - 1]
+        print(f"{sample['spot']} corner: lifts to {lift * 100:.0f} cm between corners")
+        travel_pose = poses[-1]
+        # Up from the previous corner first, so the arm never sweeps low across the board; then down in steps.
+        leg = ([previous_travel_pose] if previous_travel_pose else []) + poses[::-1]
+        legs.append((sample["spot"], leg))
+        previous_travel_pose = travel_pose
+    return legs
+
+
 def main(command_line_args: list[str] | None = None) -> int:
     """Run the pick-and-place described at the top of this file."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("squares", nargs="+", help="START END, e.g. e2 e4 (with --hover: the squares to visit)")
+    parser.add_argument("squares", nargs="*", help="START END, e.g. e2 e4 (with --hover: the squares to visit)")
     parser.add_argument("--hover", action="store_true", help="only hover over each square, to check the positions")
+    parser.add_argument("--corners", action="store_true", help="go just above the four recorded board corners")
     parser.add_argument("--capture", action="store_true", help="first take the piece on END to the graveyard")
     parser.add_argument("--piece", default="pawn", help="the piece being moved (for its height)")
     parser.add_argument("--captured-piece", default="pawn", help="the piece taken with --capture")
     parser.add_argument("--mock", action="store_true", help="use the pretend arm")
     args = parser.parse_args(command_line_args)
-    if not args.hover and len(args.squares) != 2:
+    if args.corners and args.squares:
+        parser.error("--corners takes no squares")
+    if args.hover and not args.squares:
+        parser.error("give the squares to hover over")
+    if not (args.hover or args.corners) and len(args.squares) != 2:
         parser.error("give two squares, START and END")
     squares = [chess.parse_square(name) for name in args.squares]
     settings_by_file = {}
@@ -76,8 +129,12 @@ def main(command_line_args: list[str] | None = None) -> int:
     settings = {"arm": arm_settings, "board": board_settings, "arm_calibration": arm_calibration}
 
     # Everything is planned before anything moves.
-    if args.hover:
-        legs = hover_legs(squares, settings)
+    if args.corners:
+        named_legs = corner_legs("calibration/data/arm_board.yaml", settings)
+        names, legs = [name for name, _ in named_legs], [leg for _, leg in named_legs]
+        waypoints = [waypoint for leg in legs for waypoint in leg]
+    elif args.hover:
+        names, legs = args.squares, hover_legs(squares, settings)
         waypoints = [waypoint for leg in legs for waypoint in leg]
     else:
         start, end = squares
@@ -88,8 +145,13 @@ def main(command_line_args: list[str] | None = None) -> int:
             steps = [("remove", end)] + steps
         waypoints = motion.plan_waypoints(steps, piece_heights, settings)
     print(f"Plan ({len(waypoints)} waypoints):")
-    for number, line in enumerate(describe_plan(waypoints, settings), start=1):
-        print(f"  {number:2d}. {line}")
+    if args.corners:
+        for name in names:
+            print(f"  up, over to the {name} corner, down until the jaw tip is "
+                  f"{settings['arm']['hover_check_height_m'] * 100:.0f} cm above where it touched")
+    else:
+        for number, line in enumerate(describe_plan(waypoints, settings), start=1):
+            print(f"  {number:2d}. {line}")
 
     if args.mock:
         arm = RecordingMockArm(settings_by_file["hardware"], arm_settings, arm_calibration["park_pose"])
@@ -102,10 +164,11 @@ def main(command_line_args: list[str] | None = None) -> int:
         print("Parking slowly first...")
         motion.park(arm, {**settings, "arm": dict(arm_settings, max_speed_scale=arm_settings["power_up_speed_scale"])})
         print("Running..." + (" (pretend arm, real speed)" if args.mock else ""))
-        if args.hover:
-            for name, leg in zip(args.squares, legs):
+        if args.hover or args.corners:
+            target = "the corner" if args.corners else "the centre"
+            for name, leg in zip(names, legs):
                 motion.run_waypoints(arm, leg, settings)
-                input(f"Over {name}: is the tip above the centre? Press Enter for the next square. ")
+                input(f"Over {name}: is the tip above {target}? Press Enter for the next one. ")
         else:
             motion.run_waypoints(arm, waypoints, settings)
         motion.park(arm, settings)
