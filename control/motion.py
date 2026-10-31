@@ -43,7 +43,7 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
     for step in steps:
         if step[0] == "move":
             _, start, end = step
-            destination, drop_height = kinematics.grip_spot_on_board(end, board_settings, arm_settings), None
+            destination, drop_height = kinematics.square_center_on_board(end, board_settings), None
         elif step[0] == "remove":
             _, start = step
             graveyard_x, graveyard_y, graveyard_height = settings["arm_calibration"]["graveyard_on_board"]
@@ -58,7 +58,7 @@ def plan_waypoints(steps: list[tuple], piece_heights: dict[int, float], settings
         grip_height = arm_settings["grip_height_frac"] * height
         # Carry high enough to clear the top of a standing piece with this one hanging below the jaws.
         carry_height = max(arm_settings["travel_height_m"], height + arm_settings["hover_height_m"])
-        start_x_y = kinematics.grip_spot_on_board(start, board_settings, arm_settings)
+        start_x_y = kinematics.square_center_on_board(start, board_settings)
 
         # Near the base the arm can't lift as high; a sideways stretch is a straight line between the two heights.
         carry_from, carry_to = carry_at(start_x_y, carry_height), carry_at(destination, carry_height)
@@ -112,9 +112,6 @@ def go_along(path: dict, board_x_y: tuple[float, float], height: float, settings
         path["waypoints"].append(("go_to", joints))
         path["joints"] = path["last_joints"] = joints
         path["position"] = point
-    # Wait at the end of every straight stretch, so the arm really is above the piece before it goes down
-    # (otherwise a lagging arm cuts the corner diagonally into the pieces).
-    path["waypoints"].append(("arrive", None))
 
 
 def pose_at(board_point: np.ndarray, starting_guess: dict[str, float], settings: dict, off_board: bool,
@@ -183,9 +180,6 @@ def run_waypoints(arm, waypoints: list[tuple], settings: dict, stop_requested=No
             next_kind = waypoints[index + 1][0] if index + 1 < len(waypoints) else None
             if next_kind != "go_to":
                 wait_until_reached(arm, target, arm_settings, stop_requested)
-        elif kind == "arrive":
-            last_target = next(target for kind, target in reversed(waypoints[:index]) if kind == "go_to")
-            wait_until_reached(arm, last_target, arm_settings, stop_requested)
         elif kind == "gripper":
             if target == "close":
                 close_gripper_slowly(arm, arm_settings, stop_requested)
@@ -232,10 +226,8 @@ def move_joints(arm, target: dict[str, float], arm_settings: dict, stop_requeste
 
 
 def wait_until_reached(arm, target: dict[str, float], arm_settings: dict, stop_requested=None) -> None:
-    """Wait until every joint is within settle_tol_deg of the target, still sending steps toward it at the speed limit.
-    RuntimeError after step_timeout_s."""
+    """Wait until every joint is within settle_tol_deg of the target. RuntimeError after step_timeout_s."""
     deadline = time.monotonic() + arm_settings["step_timeout_s"]
-    largest_step = arm_settings["max_joint_speed_deg_s"] * arm_settings["max_speed_scale"] / arm_settings["control_hz"]
     while True:
         check_stop(stop_requested)
         now = arm.read_joint_angles()
@@ -243,10 +235,6 @@ def wait_until_reached(arm, target: dict[str, float], arm_settings: dict, stop_r
         worst = abs(now[furthest_joint] - target[furthest_joint])
         if worst <= arm_settings["settle_tol_deg"]:
             return
-        # Keep pushing: the arm only accepts a target a few degrees from where it is (max_step_per_command_deg),
-        # so if it fell behind, the last target it got may be short of this one. Just watching would leave it there.
-        arm.set_joint_targets({joint: now[joint] + float(np.clip(target[joint] - now[joint], -largest_step, largest_step))
-                               for joint in target})
         if time.monotonic() > deadline:
             raise RuntimeError(f"the arm didn't reach its target: {furthest_joint} still {worst:.1f} deg off "
                                f"(settle_tol_deg {arm_settings['settle_tol_deg']})")
