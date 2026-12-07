@@ -2,9 +2,9 @@
 square_size_m: 0.033125   # 26.5 cm playing area / 8
 piece_height_m:           # MEASURE THESE (pawn, king measured)
   pawn: 0.028
-  knight: null            # TODO
-  bishop: null            # TODO
-  rook: null              # TODO
-  queen: null             # TODO
+  knight: 0.039           # TODO
+  bishop: 0.037            # TODO
+  rook: 0.033              # TODO
+  queen: 0.044            
   king: 0.049
 

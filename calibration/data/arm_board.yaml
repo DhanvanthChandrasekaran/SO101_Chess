@@ -1,0 +1,60 @@
+# Written by calibration/arm_board.py. Do not edit by hand; rerun the script.
+corners_from_robot:
+- - 0.11065504080977316
+  - 0.11338884222578106
+  - 0.010218174782879324
+- - 0.12334900570852222
+  - -0.10032352389484461
+  - 0.01959629467726634
+- - 0.38534889186602145
+  - -0.10077927255455378
+  - 0.024789455762000926
+- - 0.3707452966426897
+  - 0.15129945567032133
+  - 0.015113467301781787
+graveyard_from_robot:
+- 0.09051070143867249
+- 0.19031803263761646
+- -0.021702901176061308
+playing_area_m: 0.265
+samples:
+- spot: a1
+  joint_angles:
+    shoulder_pan: -62.37362637362639
+    shoulder_lift: 2.0659340659340666
+    elbow_flex: 26.63736263736263
+    wrist_flex: 78.98901098901099
+    wrist_roll: 95.60439560439562
+    gripper: 0.6085192697768761
+- spot: h1
+  joint_angles:
+    shoulder_pan: 45.054945054945065
+    shoulder_lift: -6.637362637362638
+    elbow_flex: 31.296703296703296
+    wrist_flex: 79.34065934065936
+    wrist_roll: 95.51648351648352
+    gripper: 0.6085192697768761
+- spot: h8
+  joint_angles:
+    shoulder_pan: 14.46153846153846
+    shoulder_lift: 53.582417582417605
+    elbow_flex: -52.92307692307692
+    wrist_flex: 57.36263736263735
+    wrist_roll: 95.60439560439562
+    gripper: 0.6085192697768761
+- spot: a8
+  joint_angles:
+    shoulder_pan: -26.24175824175824
+    shoulder_lift: 58.5934065934066
+    elbow_flex: -57.75824175824176
+    wrist_flex: 57.010989010989
+    wrist_roll: 95.60439560439562
+    gripper: 0.6085192697768761
+- spot: graveyard
+  joint_angles:
+    shoulder_pan: -78.02197802197801
+    shoulder_lift: 16.659340659340664
+    elbow_flex: 18.28571428571428
+    wrist_flex: 57.45054945054946
+    wrist_roll: 95.6043956043956
+    gripper: 0.608519269776876

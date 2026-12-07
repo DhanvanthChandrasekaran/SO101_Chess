@@ -30,7 +30,7 @@ wrist_roll_deg: 90.0       # PLACEHOLDER: at 0 the jaws open up/down, so +-90 sh
 # Heights above board surface (TCP z)
 hover_height_m: 0.08      # above the piece top before descending
 travel_height_m: 0.09     # must clear a king while carrying a king (> ~0.09): 4.9 cm king + 3.4 cm grip + margin
-grip_height_frac: 0.7      # fraction of piece height to grip at
+grip_height_frac: 0.3      # fraction of piece height to grip at
 place_drop_m: 0.003        # release this far above contact
 min_clearance_m: 0.01      # the open jaws must come in at least this far above the top of the piece they pick
 graveyard_release_height_m: 0.05  # TODO let captured pieces go this high above the graveyard spot you touched (they all go there; a tray is best)
@@ -51,7 +51,7 @@ calibration_sample_s: 0.5      # average the joint readings over this long when 
 calibration_max_error_m: 0.005 # TODO confirm; arm_board.py warns if a board edge or diagonal is off by more than this
 
 # Speed
-max_speed_scale: 1.0      # keep low until tuned (0.3 -> 0.45 -> 0.8 -> 1.0 = 60 deg/s: user, 2026-10-31)
+max_speed_scale: 0.8      # keep low until tuned (0.3 -> 0.45 -> 0.8 -> 1.0 = 60 deg/s: user, 2026-10-31)
 max_joint_speed_deg_s: 60.0  # PLACEHOLDER (x max_speed_scale 0.45 = 27 deg/s); confirm on the arm
 control_hz: 50
 settle_tol_deg: 5.0             # a joint this close to its target counts as arrived (2.0 tripped mid-tour: a joint sagging 2.1 deg; 5.0: user)
